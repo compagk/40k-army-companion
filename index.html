@@ -1656,7 +1656,7 @@ PR.move=(P,x,kind)=>{const s=x.side,dir=s==="me"?1:-1;x.done=true;
   if(kind==="back"){x.pos=Math.max(0,Math.min(44,x.pos-dir*M));x.mv=M;PR.log(P,`${x.name} moves ${M}" back.`,s);return}
   let reach=M;if(kind==="adv"){const a=PR.d6();reach+=a;x.adv=true;PR.log(P,`${x.name} advances (rolled ${a}): only Assault weapons and no charge this turn.`,s)}
   const e=PR.nearest(x,PR.enemies(P,s));const gapMax=e?Math.max(0,PR.dist(x,e)-3):99;
-  let go;if(kind==="obj"){const ob=PR.OBJ.filter(o=>o.home!==s&&PR.ctrl(P,o)!==s).sort((a,b)=>Math.abs(a.x-x.pos)-Math.abs(b.x-x.pos))[0]||PR.OBJ[2];const want=ob.x-x.pos;go=Math.sign(want)*Math.min(reach,Math.abs(want));if(Math.sign(want)===dir)go=dir*Math.min(Math.abs(go),gapMax)}
+  let go;if(kind==="obj"){const pri=o=>Math.abs(o.x-x.pos)-(PR.F(P,s,"obj2")&&PR.ctrl(P,o)===PR.opp(s)?8:0);const ob=PR.OBJ.filter(o=>o.home!==s&&PR.ctrl(P,o)!==s).sort((a,b)=>pri(a)-pri(b))[0]||PR.OBJ[2];const want=ob.x-x.pos;go=Math.sign(want)*Math.min(reach,Math.abs(want));if(Math.sign(want)===dir)go=dir*Math.min(Math.abs(go),gapMax)}
   else go=dir*Math.min(reach,gapMax);
   x.pos=Math.max(0,Math.min(44,x.pos+go));x.mv=Math.abs(go);PR.log(P,`${x.name} ${Math.abs(go)?`moves ${Math.abs(go)}"`:"can't get closer without ending within 3\" of an enemy, so it stays"} (now ${x.pos}" from your edge).`,s)};
 PR.canMove=(P,x)=>{if(x.done)return [];if(x.res)return P.r>=2?["arrive","wait"]:["wait"];if(isNaN(PR.M(x)))return ["still"];if((PR.U(x).keywords||[]).some(k=>/^aircraft$/i.test(k)))return ["still"];return PR.engaged(P,x)?["still","fb"]:["fwd","obj","adv","back","still"]};
@@ -1674,30 +1674,63 @@ PR.fight=P=>{const all=()=>P.units.filter(x=>PR.alive(x)&&!x.res);for(const x of
   const order=[P.turn,PR.opp(P.turn)];let i=0,guard=0;const pick=(s,ff)=>elig().find(x=>x.side===s&&(!ff||x.chg||/Fights First/.test(PR.core(x))));
   if(!elig().length)PR.log(P,"No units are engaged, so nobody fights.");
   while(elig().length&&guard++<60){const s=order[i%2];let x=pick(s,true);if(!x&&!pick(order[(i+1)%2],true))x=pick(s,false);if(!x){i++;continue}
-    x.fought=true;const t=PR.enemies(P,s).filter(e=>PR.dist(x,e)<=2).sort((a,b)=>a.models.length-b.models.length)[0];
+    x.fought=true;const cs=PR.enemies(P,s).filter(e=>PR.dist(x,e)<=2).sort((a,b)=>a.models.length-b.models.length);const t=PR.pick(P,x,cs,"m","fight");
     if(t){const ws=PR.weapons(x,"m");const extra=ws.filter(([w])=>PR.has(w,"extra attacks"));const main=ws.filter(([w])=>!PR.has(w,"extra attacks")).sort((a,b)=>(+b[0].S*(parseInt(b[0].A)||1))-(+a[0].S*(parseInt(a[0].A)||1)))[0];
       for(const [w,c] of [...(main?[main]:[]),...extra])PR.attack(P,x,t,w,c)}i++}
   for(const x of all())if(x.chg&&!PR.engaged(P,x)){const e=PR.nearest(x,PR.enemies(P,x.side));if(e&&PR.dist(x,e)<=3){x.pos=e.pos-(x.side==="me"?1:-1);PR.log(P,`${x.name} consolidates 3" into ${e.name}.`,x.side)}}};
 PR.endTurn=(P,s)=>{PR.log(P,`End of turn. Objectives: ${PR.OBJ.map(ob=>`${ob.n} ${({me:"you",ai:"the AI"})[PR.ctrl(P,ob)]||"nobody"}`).join(", ")}.`);PR.primary(P,s,"end");
   for(const x of P.units)if(x.side!==s&&(PR.U(x).keywords||[]).some(k=>/^aircraft$/i.test(k))&&!x.res)x.res=true};
 /* AI reactions in the other player's turn */
-PR.overwatch=(P,s)=>{const o=PR.opp(s);if(P.cp[o]<1||P.used["ow"+o])return;if(o==="me"&&!P.auto.reactions)return;
+PR.overwatch=(P,s)=>{const o=PR.opp(s);if(PR.F(P,o,"easy"))return;if(P.cp[o]<1||P.used["ow"+o])return;if(o==="me"&&!P.auto.reactions)return;
   for(const y of PR.onTable(P,o).filter(z=>!PR.engaged(P,z)&&PR.weapons(z,"r").length&&!PR.kw(z,"Titanic"))){const t=PR.onTable(P,s).filter(z=>PR.dist(y,z)<=12).sort((a,b)=>PR.dist(y,a)-PR.dist(y,b))[0];
     if(t){P.cp[o]--;P.used["ow"+o]=1;PR.log(P,`${PR.NAME[o]} use${o==="me"?"":"s"} Fire Overwatch (1 CP): ${y.name} snap shoots at ${t.name}.`,o);for(const [w,c] of PR.weapons(y,"r"))if(PR.range(w)>=PR.dist(y,t)&&!PR.has(w,"torrent"))PR.attack(P,y,t,w,c,{snap:1});return}}};
-PR.heroic=(P,s)=>{const o=PR.opp(s);if(P.cp[o]<1||P.used["hi"+o])return;if(o==="me"&&!P.auto.reactions)return;const chg=PR.onTable(P,s).filter(z=>z.chg);
+PR.heroic=(P,s)=>{const o=PR.opp(s);if(PR.F(P,o,"easy"))return;if(P.cp[o]<1||P.used["hi"+o])return;if(o==="me"&&!P.auto.reactions)return;const chg=PR.onTable(P,s).filter(z=>z.chg);
   for(const y of PR.onTable(P,o).filter(z=>!PR.engaged(P,z)&&z.melee&&(PR.kw(z,"Monster")||PR.isChar(z)||PR.kw(z,"Infantry")))){const t=chg.find(z=>PR.dist(y,z)<=6);if(!t)continue;const rl=PR.d6()+PR.d6();P.cp[o]--;P.used["hi"+o]=1;
     if(rl>=PR.dist(y,t)-1){y.pos=t.pos-(o==="me"?1:-1);PR.log(P,`${PR.NAME[o]} use${o==="me"?"":"s"} Heroic Intervention (1 CP): ${y.name} rolls ${rl} and charges ${t.name}.`,o)}else PR.log(P,`${PR.NAME[o]} use${o==="me"?"":"s"} Heroic Intervention with ${y.name} but roll${o==="me"?"":"s"} only ${rl}.`,o);return}};
 /* the AI's own choices, used for its turns (and for test games) */
-PR.aiMove=(P,s)=>{for(const x of PR.side(P,s)){if(x.done)continue;const ok=PR.canMove(P,x);if(!ok.length)continue;
+/* difficulty: 1 Easy, 2 Medium, 3 Hard, 4 Legendary */
+PR.LV=["","Easy","Medium","Hard","Legendary"];
+PR.lv=(P,s)=>(P.lv&&P.lv[s])||2;
+PR.FEAT={1:["easy"],2:[],3:["tgtA","chg"],4:["tgtA","chg","focus","obj2","fight"]};
+PR.F=(P,s,f)=>((P.feat&&P.feat[s])||PR.FEAT[PR.lv(P,s)]||[]).includes(f);
+PR.pts=x=>{const u=PR.U(x);const p=+(u?.sizes?.[0]?.points)||80;return p*Math.max(0.2,x.models.length/(x.start||1))};
+PR.remW=x=>x.models.reduce((t,m)=>t+m.w,0);
+PR.onObj=(P,x)=>!x.res&&PR.OBJ.some(ob=>Math.abs(ob.x-x.pos)<=3);
+PR.score1=(P,att,t,kind,lv)=>{const E=PR.exp(att,t,kind);const rw=PR.remW(t)||1;const v=PR.pts(t);let sc=Math.min(1,E/rw)*v+(E>=rw*0.9?0.5*v:0)+(PR.onObj(P,t)?0.25*v:0);
+  if(lv>=4){if(PR.isChar(t)&&E>=rw*0.7)sc+=60;if((+PR.prof(t,t.models[0]).W||1)*t.start>=10&&E>=rw*0.7)sc+=50;if(kind==="m"&&!t.melee)sc+=0.3*v}
+  return sc+E*0.01};
+PR.pick=(P,att,cands,kind,f)=>{if(!cands.length)return null;const s=att.side;if(PR.F(P,s,"easy"))return cands[Math.floor(PR.rnd()*cands.length)];if(!PR.F(P,s,f||"tgt")&&!(!f||f==="tgt"?(PR.F(P,s,"tgtA")||PR.F(P,s,"tgtB")||PR.F(P,s,"tgtC")||PR.F(P,s,"tgtD")):false))return cands[0];
+  if(PR.F(P,s,"tgtA")){return cands.slice().sort((a,b)=>Math.min(1,PR.exp(att,b,kind)/(PR.remW(b)||1))-Math.min(1,PR.exp(att,a,kind)/(PR.remW(a)||1)))[0]}
+  if(PR.F(P,s,"tgtD")){const sc=c=>{const E=PR.exp(att,c,kind),rw=PR.remW(c)||1,f=Math.min(1,E/rw),k=E>=rw*0.85;const big=(+PR.prof(c,c.models[0]).W||1)*c.start>=10;return f+(k?(PR.isChar(c)?0.6:0)+(big?0.5:0)+(PR.onObj(P,c)?0.4:0):0)+0.3*(PR.onObj(P,c)?f:0)+0.15*f*(c.melee&&PR.dist(att,c)<=14?1:0)};return cands.slice().sort((a,b)=>sc(b)-sc(a))[0]}
+  if(PR.F(P,s,"tgtB")){const es=cands.map(c=>PR.exp(att,c,kind));const mx=Math.max(...es);return cands[es.findIndex(e=>e>=mx*0.6)]}
+  if(PR.F(P,s,"tgtC")){const thr=c=>PR.exp(c,att,c.melee?"m":"r")/(1+Math.abs(PR.dist(att,c))/12);return cands.slice().sort((a,b)=>Math.min(1,PR.exp(att,b,kind)/(PR.remW(b)||1))*thr(b)-Math.min(1,PR.exp(att,a,kind)/(PR.remW(a)||1))*thr(a))[0]}
+  const lv=PR.F(P,s,"legend")?4:3;return cands.slice().sort((a,b)=>PR.score1(P,att,b,kind,lv)-PR.score1(P,att,a,kind,lv))[0]};
+PR.threat=(P,x)=>PR.enemies(P,x.side).filter(e=>e.melee&&!e.res).some(e=>PR.dist(x,e)<=(PR.M(e)||0)+9);
+/* Legendary looks ahead: it tries each move for a unit, plays out the rest of its turn a few times, and keeps the move that scores best */
+PR.evalPos=(P,s)=>{const o=PR.opp(s);const v=t=>PR.side(P,t).reduce((a,x)=>a+PR.pts(x),0);const ob=t=>PR.OBJ.filter(q=>q.home!==t&&PR.ctrl(P,q)===t).length;return 8*(PR.total(P,s)-PR.total(P,o))+0.5*(v(s)-v(o))+15*(ob(s)-ob(o))};
+PR.clone=P=>{const log=P.log;P.log=[];const c=JSON.parse(JSON.stringify(P));P.log=log;return c};
+PR.lookMove=(P,s,x,ok)=>{const kinds=ok.filter(k=>k!=="wait");if(kinds.length<2)return null;const K=P.lookK||3;let best=null,bs=-1e9;
+  for(const k of kinds){let tot=0;for(let i=0;i<K;i++){const C=PR.clone(P);C.feat={...(C.feat||{}),[s]:PR.FEAT[3]};C.lookK=0;const cx=C.units.find(z=>z.id===x.id);PR.move(C,cx,k);PR.aiMove(C,s);PR.aiShoot(C,s);PR.aiCharge(C,s);PR.fight(C);PR.endTurn(C,s);const o=PR.opp(s);C.feat[o]=PR.FEAT[3];if(!PR.over(C))PR.aiTurn(C,o);tot+=PR.evalPos(C,s)}
+    if(tot/K>bs){bs=tot/K;best=k}}
+  return best};
+PR.aiMove=(P,s)=>{const F=f=>PR.F(P,s,f);for(const x of PR.side(P,s)){if(x.done)continue;const ok=PR.canMove(P,x);if(!ok.length)continue;
     if(x.res){PR.move(P,x,ok.includes("arrive")?"arrive":"wait");if(!ok.includes("arrive"))x.done=true;continue}
     if(ok.includes("fb")){PR.move(P,x,x.models.length<=2&&!PR.kw(x,"Monster")?"fb":"still");continue}
     if(ok.length===1){PR.move(P,x,ok[0]);continue}
     const e=PR.nearest(x,PR.enemies(P,s));const gap=e?PR.dist(x,e):99;
-    if(x.melee)PR.move(P,x,gap-PR.M(x)>9&&!PR.weapons(x,"r").length?"adv":"fwd");else PR.move(P,x,"obj")}};
+    if(F("look")&&P.lookK!==0){const k=PR.lookMove(P,s,x,ok);if(k){PR.move(P,x,k);continue}}
+    if(F("easy")){PR.move(P,x,PR.rnd()<0.5?"still":"fwd");continue}
+    if(F("hold")&&!x.melee){const inR=PR.shootTargets(P,{...x,shot:false,fb:false}).length;const held=PR.OBJ.some(ob=>ob.home!==s&&Math.abs(ob.x-x.pos)<=3&&PR.ctrl(P,ob)===s);
+      if(held&&inR){PR.move(P,x,"still");continue}
+      if(F("threat")&&inR&&PR.threat(P,x)&&!PR.onObj(P,x)){PR.move(P,x,"still");continue}}
+    if(x.melee)PR.move(P,x,gap-PR.M(x)>9&&(F("adv")||!PR.weapons(x,"r").length)?"adv":"fwd");else PR.move(P,x,"obj")}};
 PR.aiShoot=(P,s)=>{const caster=PR.onTable(P,s).find(x=>/Cabal/.test(PR.core(x)));const ct=caster&&PR.nearest(caster,PR.enemies(P,s));
   if(caster&&ct&&PR.dist(caster,ct)<=24&&!P.used["cabal"+s]){P.used["cabal"+s]=1;const t=PR.d6()+PR.d6();PR.log(P,`Cabal of Sorcerers: ${caster.name} tries Doombolt (Warp Charge 7) on ${ct.name}: ${t}, ${t>=7?"manifested":"failed"}.`,s);if(t>=7){const mw=PR.roll("D3")+(t>=11?3:0);PR.log(P,`${ct.name} takes ${mw} mortal wounds.`,s);PR.mortal(P,ct,mw,s)}}
-  for(const x of PR.onTable(P,s)){const ts=PR.shootTargets(P,x);if(ts.length)PR.shoot(P,x,ts[0])}};
-PR.aiCharge=(P,s)=>{for(const x of PR.onTable(P,s)){if(!x.melee)continue;const e=PR.chargeTarget(P,x);if(e)PR.charge(P,x,e,true)}};
+  let order=PR.onTable(P,s);if(PR.F(P,s,"focus"))order=order.slice().sort((a,b)=>PR.shootTargets(P,a).length-PR.shootTargets(P,b).length);else if(PR.F(P,s,"order"))order=order.slice().sort((a,b)=>PR.exp(b,PR.nearest(b,PR.enemies(P,s))||b,"r")-PR.exp(a,PR.nearest(a,PR.enemies(P,s))||a,"r"));
+  for(const x of order){const ts=PR.shootTargets(P,x);if(ts.length)PR.shoot(P,x,PR.pick(P,x,ts,"r"))}};
+PR.aiCharge=(P,s)=>{const F=f=>PR.F(P,s,f);for(const x of PR.onTable(P,s)){if(!x.melee)continue;const e=PR.chargeTarget(P,x);if(!e)continue;
+    if(!F("chg")){PR.charge(P,x,e,!F("easy"));continue}
+    const cs=PR.enemies(P,s).filter(z=>PR.dist(x,z)<=12&&PR.dist(x,z)-1<=(F("legend")?10:9));const t=PR.pick(P,x,cs,"m","chg");if(t)PR.charge(P,x,t,true)}};
 /* run one whole turn for a side controlled by the AI */
 PR.aiTurn=(P,s)=>{PR.startTurn(P,s);P.phase="movement";PR.log(P,"Movement phase","p");PR.aiMove(P,s);PR.overwatch(P,s);
   P.phase="shooting";PR.log(P,"Shooting phase","p");PR.aiShoot(P,s);P.phase="charge";PR.log(P,"Charge phase","p");PR.aiCharge(P,s);PR.heroic(P,s);
@@ -1710,7 +1743,7 @@ PR.begin=P=>{P.first=PR.d6()>=PR.d6()?"me":"ai";PR.log(P,`Roll-off for the first
   for(const x of P.units)if(/Scouts/.test(PR.core(x))&&!x.res&&x.side==="ai")x.pos-=6;
   if(P.first==="ai"){PR.aiTurn(P,"ai");PR.advance(P,"ai")}else PR.startTurn(P,"me")};
 /* a whole game with the AI on both sides, used to test the app */
-PR.autoGame=(myList,aiFac)=>{const P=PR.newGame(myList,aiFac);P.first=PR.d6()>=PR.d6()?"me":"ai";const order=[P.first,PR.opp(P.first)];
+PR.autoGame=(myList,aiFac,aiListId,lv,feat)=>{const P=PR.newGame(myList,aiFac,aiListId);if(lv)P.lv=lv;if(feat)P.feat=feat;P.first=PR.d6()>=PR.d6()?"me":"ai";const order=[P.first,PR.opp(P.first)];
   for(P.r=1;P.r<=5;P.r++){for(const s of order){if(PR.over(P))break;PR.aiTurn(P,s)}}P.r=6;PR.finish(P);return P};
 
 const savePrac=()=>saveDoc(S.base+"practice",S.prac);
@@ -1725,8 +1758,9 @@ function viewPractice(){
   if(!P){const ls=Object.values(S.lists);app.innerHTML=`<main><h1>Practice against the AI</h1><p class="muted">Play a full five-round game against an army the AI runs, with every roll made for you. The table is a simple line across the 44" depth, so it's for practising choices and rules, not distances.</p>
     ${ls.length?`<div class="card"><label for="pl">Your army</label><select id="pl">${ls.map(l=>`<option value="${esc(l.id)}" ${S.cur===l.id?"selected":""}>${esc(l.name)} (${esc(fac(l.factionId)?.name||"")}, ${listPts(l)} pts)</option>`).join("")}</select>
     <label for="pf">The AI plays</label><select id="pf">${S.order.map(id=>`<option value="${esc(id)}">${esc(fac(id).name)}: a random army of the same points</option>`).join("")}${ls.map(l=>`<option value="list:${esc(l.id)}">Your list: ${esc(l.name)}</option>`).join("")}</select>
+    <label for="plv">How hard the AI plays</label><select id="plv"><option value="1">Easy</option><option value="2" selected>Medium</option><option value="3">Hard</option><option value="4">Legendary</option></select>
     <div class="row"><button class="p" id="pgo">Start the practice game</button></div></div>`:'<p>Make an army first. <a href="#armies">Go to Armies</a></p>'}</main>`;
-    const b=$("pgo");if(b)b.onclick=()=>{const l=S.lists[$("pl").value];const v=$("pf").value;const g=v.startsWith("list:")?PR.newGame(l,null,v.slice(5)):PR.newGame(l,v);PR.begin(g);S.prac=g;savePrac();render()};return}
+    const b=$("pgo");if(b)b.onclick=()=>{const l=S.lists[$("pl").value];const v=$("pf").value;const g=v.startsWith("list:")?PR.newGame(l,null,v.slice(5)):PR.newGame(l,v);g.lv={me:2,ai:+($("plv")?.value||2)};PR.log(g,`The AI plays at ${PR.LV[g.lv.ai]} level.`);PR.begin(g);S.prac=g;savePrac();render()};return}
   const me=PR.side(P,"me"),ai=PR.side(P,"ai");const myTurn=P.turn==="me"&&P.phase!=="over";
   const chip=x=>`<span class="pchip ${x.side}" style="left:${(x.pos/44*100).toFixed(1)}%" title="${esc(x.name)}">${esc(x.name.split(" ")[0].slice(0,9))}</span>`;
   const lanes={};for(const x of P.units.filter(z=>PR.alive(z)&&!z.res)){const k=Math.round(x.pos);lanes[k]=(lanes[k]||0)+1;x._lane=lanes[k]-1}
@@ -1789,7 +1823,7 @@ const SOLO_PH=["command","movement","shooting","charge","fight","end"];
 function soloSteps(P){const s=[{k:"deploy",t:"Set up the battle"},{k:"first",t:"Who goes first"}];const order=[P.first,PR.opp(P.first)];
   for(let r=1;r<=5;r++)for(const who of order)for(const ph of SOLO_PH)s.push({k:ph,who,r,t:`${who==="me"?"Your":"The AI's"} ${PH[ph]} phase`});
   s.push({k:"over",t:"Battle over"});return s}
-function soloNew(l,aiFac,aiListId,ownSaves,primary){const P=PR.newGame(l,aiFac,aiListId);P.table=true;P.ownSaves=!!ownSaves;P.step=0;P.orders={};P.vpT={me:0,ai:0};P.hand=[];P.discard=[];P.primary=primary||"";P.res={};
+function soloNew(l,aiFac,aiListId,ownSaves,primary,o={}){const P=PR.newGame(l,aiFac,aiListId);P.lv={me:2,ai:o.lv||2};P.map={on:o.map!==false,me:o.side||"def",lay:"",obj:[]};SM.setLayout(P,o.lay||"");P.table=true;P.ownSaves=!!ownSaves;P.step=0;P.orders={};P.vpT={me:0,ai:0};P.hand=[];P.discard=[];P.primary=primary||"";P.res={};
   P.log=[];PR.log(P,`Solo game: ${l.name} against a ${listPts(P.aiList)||P.aiList.pts} pt ${P.aiName} army that the app runs.`,"h");
   for(const x of P.units){x.pos=0;x.eng=false}return P}
 function soloAi(P){return P.units.filter(x=>x.side==="ai")}
@@ -1815,11 +1849,16 @@ function soloEnter(P,st){const key=st.k+"|"+st.who+"|"+st.r;P.done=P.done||{};if
     for(const x of P.units.filter(z=>z.side===st.who))x.adv=x.fb=x.chg=x.shot=x.fought=false;
     if(st.who==="ai"){for(const x of soloAi(P).filter(PR.alive)){if(x.res||!(PR.half(x)||x.bs))continue;const syn=x.fac==="tyranids"&&soloAi(P).some(y=>PR.alive(y)&&!y.res&&/Synapse/.test(PR.core(y)));const t=PR.d6()+PR.d6()+(syn?PR.d6():0);const ld=Math.min(...x.models.map(m=>parseInt(PR.prof(x,m).Ld)||7));x.bs=t<ld;PR.log(P,`Battle-shock test for ${x.name}: rolled ${t}${syn?" on 3D6 (Synapse)":""} against Ld ${ld}+, ${x.bs?"battle-shocked: OC 0 until its next Command phase":"passed"}.`,"ai")}
       if(st.r>=2)soloDraw(P)}}
-  if(st.k==="movement"&&st.who==="ai"){P.orders={};for(const x of soloAi(P).filter(PR.alive))P.orders[x.id]=soloOrder(P,x)}
+  if(["movement","charge","fight"].includes(st.k))for(const x of P.units){if(st.k==="movement"&&x.side===st.who){x.sx=x.mx;x.sy=x.my;x._ok=null}x.mt=null;x.lim=0;x._moved=0}
+  if(st.k==="movement"&&st.who==="ai"){P.orders={};SM.engage(P);for(const x of soloAi(P).filter(PR.alive))P.orders[x.id]=SM.on(P)&&(SM.placed(x)||x.res)?SM.plan(P,x):soloOrder(P,x)}
+  P.mapLines=[];P.mapMsg="";
   if(st.k==="over"){P.phase="over";const a=P.vpT.me,b=P.vpT.ai;PR.log(P,`Battle over: you ${a} VP, the AI ${b} VP. ${a>b?"You win.":a<b?"The AI wins.":"It's a draw."}`,"h")}}
-function soloTargets(P,x,kind){return soloMine(P).filter(t=>PR.alive(t)&&!t.res).map(t=>({t,e:PR.exp(x,t,kind)})).sort((a,b)=>b.e-a.e)}
+function soloTargets(P,x,kind,maxD){let ts=soloMine(P).filter(t=>PR.alive(t)&&!t.res);const map=SM.on(P)&&SM.placed(x);
+  if(map&&maxD!=null)ts=ts.filter(t=>!SM.placed(t)||SM.d(x,t)<=maxD);
+  const byE=ts.map(t=>({t,e:PR.exp(x,t,kind),d:map&&SM.placed(t)?SM.d(x,t):null})).sort((a,b)=>map&&a.d!=null&&b.d!=null?a.d-b.d:b.e-a.e);
+  const best=PR.pick(P,x,byE.map(o=>o.t),kind);return byE.sort((a,b)=>(b.t===best)-(a.t===best))}
 function soloShootWeps(x){return PR.weapons(x,"r",!!x.eng).filter(([w])=>x.eng?(PR.has(w,"pistol")||PR.has(w,"close")||PR.kw(x,"Monster")||PR.kw(x,"Vehicle")):(!x.adv||PR.has(w,"assault")))}
-function soloFire(P,x,t,ws,half,cover){const n0=P.log.length;for(const [w,c] of ws)if(PR.alive(t))PR.attack(P,x,t,w,c,{half,cover,noSave:P.ownSaves});x.shot=true;return P.log.slice(n0)}
+function soloFire(P,x,t,ws,half,cover){const n0=P.log.length;const map=SM.on(P)&&SM.placed(x)&&SM.placed(t);for(const [w,c] of ws)if(PR.alive(t))PR.attack(P,x,t,w,c,{half:map?SM.d(x,t)<=PR.range(w)/2:half,cover,heavy:PR.has(w,"heavy")&&x.mt==="still",noSave:P.ownSaves});x.shot=true;return P.log.slice(n0)}
 function soloFight(P,x,t){const n0=P.log.length;PR.tgt=t;const ws=PR.weapons(x,"m");const extra=ws.filter(([w])=>PR.has(w,"extra attacks"));const main=ws.filter(([w])=>!PR.has(w,"extra attacks")).sort((a,b)=>(+b[0].S*PR.avg(b[0].A)*PR.avg(b[0].D))-(+a[0].S*PR.avg(a[0].A)*PR.avg(a[0].D)))[0];
   for(const [w,c] of [...(main?[main]:[]),...extra])if(PR.alive(t))PR.attack(P,x,t,w,c,{half:false,cover:false,noSave:P.ownSaves});x.fought=true;return P.log.slice(n0)}
 function viewSolo(){
@@ -1830,19 +1869,23 @@ function viewSolo(){
     ${ls.length?`<div class="card"><label for="ol">Your army</label><select id="ol">${ls.map(l=>`<option value="${esc(l.id)}" ${S.cur===l.id?"selected":""}>${esc(l.name)} (${esc(fac(l.factionId)?.name||"")}, ${listPts(l)} pts)</option>`).join("")}</select>
     <label for="of">The AI plays</label><select id="of">${S.order.map(id=>`<option value="${esc(id)}">${esc(fac(id).name)}: a random army of the same points</option>`).join("")}${ls.map(l=>`<option value="list:${esc(l.id)}">Your list: ${esc(l.name)}</option>`).join("")}</select>
     ${prim.length?`<label for="op">Primary mission</label><select id="op"><option value="">Pick one later or play without</option>${prim.map(n=>`<option>${esc(n)}</option>`).join("")}</select>`:""}
+    <label for="olv">How hard the AI plays</label><select id="olv"><option value="1">Easy: random targets, hesitant moves, no stratagems</option><option value="2" selected>Medium: shoots the nearest target, re-rolls failed charges</option><option value="3">Hard: shoots what it can hurt most, charges only with a fair chance, fires Overwatch</option><option value="4">Legendary: Hard, plus focus fire and goes after objectives you hold</option></select>
+    <label for="olay">Mission layout for the map</label><select id="olay"><option value="">A plain table (no layout)</option>${(S.missions?.pairs||[]).map((p,i)=>Object.keys(p.layouts||{}).map(L=>`<option value="${i}|${L}">${esc(p.a)} v ${esc(p.b)}, layout ${L}</option>`).join("")).join("")}</select>
+    <label for="oside">You are the</label><select id="oside"><option value="def">Defender (blue zone)</option><option value="att">Attacker (red zone)</option></select>
+    <label class="row small" style="gap:8px;margin-top:8px"><input type="checkbox" id="omap" style="width:auto" checked> Use the battlefield map (drag units to match your table, and the AI plans with it)</label>
     <label class="row small" style="gap:8px;margin-top:8px"><input type="checkbox" id="os" style="width:auto"> I want to roll my own saves when the AI attacks me</label>
     <div class="row"><button class="p" id="ogo">Start the solo game</button></div></div>`:'<p>Make an army first. <a href="#armies">Go to Armies</a></p>'}</main>`;
-    const b=$("ogo");if(b)b.onclick=()=>{const l=S.lists[$("ol").value];const v=$("of").value;const p=soloNew(l,v.startsWith("list:")?null:v,v.startsWith("list:")?v.slice(5):null,$("os").checked,$("op")?.value);S.solo=p;soloEnter(p,soloSteps(p)[0]);saveSolo();render()};return}
-  const steps=soloSteps(P);P.step=Math.min(P.step||0,steps.length-1);const st=steps[P.step];soloEnter(P,st);
+    const b=$("ogo");if(b)b.onclick=()=>{const l=S.lists[$("ol").value];const v=$("of").value;const p=soloNew(l,v.startsWith("list:")?null:v,v.startsWith("list:")?v.slice(5):null,$("os").checked,$("op")?.value,{lv:+$("olv").value,lay:$("olay").value,side:$("oside").value,map:$("omap").checked});S.solo=p;soloEnter(p,soloSteps(p)[0]);saveSolo();render()};return}
+  const steps=soloSteps(P);P.step=Math.min(P.step||0,steps.length-1);const st=steps[P.step];soloEnter(P,st);if(!P.map)P.map={on:false,obj:[]};SM.engage(P);
   const ai=soloAi(P),me=soloMine(P);const aiLive=ai.filter(PR.alive),meLive=me.filter(PR.alive);
   const uname=x=>`<button class="ghost sm" data-oopen="${esc(x.fac)}|${esc(x.unitId)}" style="font-weight:600;text-align:left;padding-left:0;border:0">${esc(x.name)}</button>`;
   const urow=(x,body)=>`<div class="urow" data-uid="${esc(x.id)}"><div class="row">${uname(x)}<span class="sp small muted">${esc(soloStatus(x))}</span></div>${body||""}</div>`;
-  const tog=(x,k,lab)=>`<label class="small" style="display:inline-flex;gap:4px;align-items:center;margin-right:10px"><input type="checkbox" style="width:auto" data-otog="${esc(x.id)}|${k}" ${x[k]?"checked":""}>${lab}</label>`;
+  const tog=(x,k,lab)=>k==="eng"&&SM.on(P)&&SM.placed(x)?"":`<label class="small" style="display:inline-flex;gap:4px;align-items:center;margin-right:10px"><input type="checkbox" style="width:auto" data-otog="${esc(x.id)}|${k}" ${x[k]?"checked":""}>${lab}</label>`;
   const fix=x=>`<span class="row small" style="gap:4px">${x.start>1?`<button class="ghost sm" data-ofix="${esc(x.id)}|m-1" aria-label="Remove a model">−1 model</button><button class="ghost sm" data-ofix="${esc(x.id)}|m+1" aria-label="Add a model back">+1 model</button>`:""}${(x.models[0]?.maxw||1)>1||x.start===1?`<button class="ghost sm" data-ofix="${esc(x.id)}|w-1" aria-label="Remove a wound">−1 wound</button><button class="ghost sm" data-ofix="${esc(x.id)}|w+1" aria-label="Heal a wound">+1 wound</button>`:""}</span>`;
   const res=k=>P.res[k]?`<div class="plog small" style="margin-top:6px">${P.res[k].map(l=>`<div>${esc(l)}</div>`).join("")}</div>`:"";
   let body="";const aiTurn=st.who==="ai";
   const prim=P.primary&&findCard("primaries",P.primary);
-  const tsel=(x,kind,id,none)=>{const ts=soloTargets(P,x,kind);return `<select class="sm" id="${id}" style="max-width:260px"><option value="">${none||(kind==="m"?"Not fighting":"Nothing in range or in view")}</option>${ts.map((o,i)=>`<option value="${esc(o.t.id)}" ${i===0?"selected":""}>${esc(o.t.name)}${i===0?" (the AI's pick)":""}</option>`).join("")}</select>`};
+  const tsel=(x,kind,id,none,maxD)=>{const ts=soloTargets(P,x,kind,maxD);return `<select class="sm" id="${id}" style="max-width:280px"><option value="">${none||(kind==="m"?"Not fighting":"Nothing in range or in view")}</option>${ts.map((o,i)=>`<option value="${esc(o.t.id)}" ${i===0?"selected":""}>${esc(o.t.name)}${o.d!=null?` · ${SM.inch(o.d)}`:""}${i===0?" (the AI's pick)":""}</option>`).join("")}</select>`};
   switch(st.k){
   case "deploy":{const inres=ai.filter(x=>x.res),inf=ai.filter(x=>!x.res&&/Infiltrators/.test(PR.core(x)));
     body=`<p>Set up the table, terrain and objectives for your mission as normal. You're the attacker unless you'd rather roll for it.</p><h3>The AI's army</h3><p class="small muted">${esc(P.aiName)}, ${listPts(P.aiList)||P.aiList.pts} pts. Tap a name to see its datasheet.</p>${ai.map(x=>urow(x)).join("")}
@@ -1854,18 +1897,22 @@ function viewSolo(){
       ${prim?`<h3>Score the AI's primary</h3>${cardHtml(prim,"",true)}<p class="small">Score it for the AI from what its models hold, using the AI VP buttons above.</p>`:`<p class="small">Score the AI's primary mission for the objectives it holds, using the AI VP buttons above.</p>`}
       ${P.hand.length?`<h3>The AI's secondary missions</h3>${P.hand.map((n,i)=>{const c=findCard("secondaries",n);return `<div class="strat">${c?cardHtml(c,"tactical",true):`<b>${esc(n)}</b>`}<div class="row"><button class="sm p" data-osec="${i}|win">Achieved: +${soloVpOf(n)} VP</button><button class="sm ghost" data-osec="${i}|drop">Discard</button></div></div>`}).join("")}<p class="small muted">Tap Achieved whenever the AI meets a card, then it draws a new one next turn.</p>`:st.r<2?'<p class="small muted">The AI draws secondary missions from round 2.</p>':""}`
     :`<p>You gain 1 CP. Take your battle-shock tests and score your primary mission as normal.</p>${prim?cardHtml(prim,"",true):""}`;break;
-  case "movement":if(aiTurn){body=`<p>Move each AI unit as it says, measuring from its models. Tick anything that changes.</p>${aiLive.map(x=>{const o=P.orders[x.id]||{t:"Doesn't move."};return urow(x,`<p class="small" style="margin:4px 0">${esc(o.t)}</p><div>${o.advRoll?tog(x,"adv","It advanced"):""}${o.fb?tog(x,"fb","It fell back"):""}${tog(x,"eng","In combat")}${x.res&&o.arrive?`<button class="sm" data-oarr="${esc(x.id)}">It's on the table</button>`:""}</div>`)}).join("")}`}
+  case "movement":if(aiTurn&&SM.on(P)){const pend=aiLive.filter(x=>{const o=P.orders[x.id];return o&&!o.done&&o.dx!=null});
+      body=`<p>Each AI unit's move is drawn on the map as a yellow arrow. Tap Move it to put its marker there, move the model on your table to match, then drag the marker if your table differs.</p>${pend.length>1?`<div class="row"><button class="p sm" id="omoveall">Move all ${pend.length} AI units</button></div>`:""}${aiLive.map(x=>{const o=P.orders[x.id]||{t:"Doesn't move."};return urow(x,`<p class="small" style="margin:4px 0">${esc(o.t)}</p>${o.dx!=null&&!o.done?`<div class="row"><button class="sm p" data-omove="${esc(x.id)}">Move it</button></div>`:o.done?'<div class="small good">Moved</div>':""}`)}).join("")}`}
+    else if(aiTurn){body=`<p>Move each AI unit as it says, measuring from its models. Tick anything that changes.</p>${aiLive.map(x=>{const o=P.orders[x.id]||{t:"Doesn't move."};return urow(x,`<p class="small" style="margin:4px 0">${esc(o.t)}</p><div>${o.advRoll?tog(x,"adv","It advanced"):""}${o.fb?tog(x,"fb","It fell back"):""}${tog(x,"eng","In combat")}${x.res&&o.arrive?`<button class="sm" data-oarr="${esc(x.id)}">It's on the table</button>`:""}</div>`)}).join("")}`}
+    else if(SM.on(P))body=`<p>Move your units. On the map, tap a unit, pick Normal move, Advance (type your D6) or Fall back, then drag it. It can't go past its limit or end within 2" of an enemy.</p>`;
     else body=`<p>Move your units as normal. If one of your units ends in combat with an AI unit, tick In combat on that AI unit.</p>${aiLive.filter(x=>!x.res).map(x=>urow(x,`<div>${tog(x,"eng","In combat")}</div>`)).join("")}`;break;
   case "shooting":if(aiTurn){const sh=aiLive.filter(x=>!x.res&&!x.fb&&soloShootWeps(x).length);
       body=`<p>For each AI unit, pick the target it can see and reach. The app suggests the one it would hurt most. Untick any weapon that's out of range, then fire.</p>${P.ownSaves?'<p class="small">You roll your own saves, so the app stops at wounds. Mark your losses on your units below.</p>':'<p class="small">The app rolls your saves too and removes your models. Use the − and + buttons on your units to fix anything.</p>'}
-      ${sh.map(x=>urow(x,x.shot?`<div class="small good">Shot</div>${res("s"+x.id)}`:`<div class="row">${tsel(x,"r","ot-"+x.id)}</div><div class="small">${soloShootWeps(x).map(([w,c],i)=>`<label style="display:inline-flex;gap:4px;margin-right:10px"><input type="checkbox" style="width:auto" checked data-ow="${esc(x.id)}" value="${i}">${c>1?c+"× ":""}${esc(w.name)} (${esc(String(w.range||""))})</label>`).join("")}</div><div>${tog(x,"_half","Target within half range")}${tog(x,"_cover","Target in cover")}</div><div class="row"><button class="sm p" data-ofire="${esc(x.id)}">Fire</button></div>`)).join("")||'<p class="muted">No AI units can shoot.</p>'}`}
+      ${sh.map(x=>{const map=SM.on(P)&&SM.placed(x);const ws=soloShootWeps(x);const mx=Math.max(...ws.map(([w])=>PR.range(w)));const ts=soloTargets(P,x,"r",map?mx:null);const tg=ts[0]?.t;const dd=map&&tg&&SM.placed(tg)?SM.d(x,tg):null;
+      return urow(x,x.shot?`<div class="small good">Shot</div>${res("s"+x.id)}`:map&&!ts.length?`<div class="small muted">None of your units is within ${mx}", so it doesn't shoot.</div>`:`<div class="row">${tsel(x,"r","ot-"+x.id,null,map?mx:null)}</div><div class="small">${ws.map(([w,c],i)=>`<label style="display:inline-flex;gap:4px;margin-right:10px"><input type="checkbox" style="width:auto" ${dd==null||PR.range(w)>=dd?"checked":""} data-ow="${esc(x.id)}" value="${i}">${c>1?c+"× ":""}${esc(w.name)} (${esc(String(w.range||""))})</label>`).join("")}</div><div>${map?"":tog(x,"_half","Target within half range")}${tog(x,"_cover","Target in cover")}</div><div class="small muted">${map?"Check it can see the target on your table. Pick another if not.":""}</div><div class="row"><button class="sm p" data-ofire="${esc(x.id)}">Fire</button></div>`)}).join("")||'<p class="muted">No AI units can shoot.</p>'}`}
     else body=aiPanel();break;
   case "charge":if(aiTurn){const ch=aiLive.filter(x=>!x.res&&!x.fb&&!x.eng&&(PR.weapons(x,"m").length)&&(x.melee||soloTargets(P,x,"m")[0]?.e>0.5)&&!(x.adv&&!(PR.U(x).abilities||[]).some(a=>/charge[^.]*advanc|advanc[^.]*charge/i.test(a.text||""))));
-      body=`<p>Each of these AI units charges if one of your units is within 12". Pick the target nearest it, then roll.</p>${ch.map(x=>{const c=P.res["c"+x.id];return urow(x,c?`<div class="small">${esc(c[0])}</div>${c[1]==="ask"?`<div class="row"><button class="sm p" data-ochg="${esc(x.id)}|ok">It made it</button><button class="sm" data-ochg="${esc(x.id)}|no">Too far</button></div>`:""}`:`<div class="row">${tsel(x,"m","oc-"+x.id,"Nothing within 12\"")}<button class="sm p" data-ocroll="${esc(x.id)}">Roll the charge</button></div>`)}).join("")||'<p class="muted">No AI units will charge.</p>'}<p class="small">You can fire Overwatch at a charging unit as normal. Roll it yourself and use "Roll the AI's saves" in the next phase.</p>`}
+      body=`<p>Each of these AI units charges if one of your units is within 12". Pick the target nearest it, then roll.</p>${ch.map(x=>{const c=P.res["c"+x.id];return urow(x,c?`<div class="small">${esc(c[0])}</div>${c[1]==="ask"?`<div class="row"><button class="sm p" data-ochg="${esc(x.id)}|ok">It made it</button><button class="sm" data-ochg="${esc(x.id)}|no">Too far</button></div>`:""}`:`${SM.on(P)&&SM.placed(x)&&!soloTargets(P,x,"m",12).length?'<div class="small muted">None of your units is within 12".</div>':`<div class="row">${tsel(x,"m","oc-"+x.id,"Nothing within 12\"",SM.on(P)&&SM.placed(x)?12:null)}<button class="sm p" data-ocroll="${esc(x.id)}">Roll the charge</button></div>`}`)}).join("")||'<p class="muted">No AI units will charge.</p>'}<p class="small">You can fire Overwatch at a charging unit as normal. Roll it yourself and use "Roll the AI's saves" in the next phase.</p>`}
     else body=`<p>Charge with your units as normal. Tick In combat on any AI unit you reach.</p>${aiLive.filter(x=>!x.res).map(x=>urow(x,`<div>${tog(x,"eng","In combat")}</div>`)).join("")}`;break;
   case "fight":{const fg=aiLive.filter(x=>!x.res&&(x.eng||x.chg));
     body=`<p>Units that charged fight first. Then players alternate, starting with ${aiTurn?"the AI":"you"}. When it's an AI unit's go, pick the unit of yours it's fighting and tap Fight. Do your own attacks with your dice, then use "Roll the AI's saves".</p>
-    ${fg.map(x=>urow(x,x.fought?`<div class="small good">Fought</div>${res("f"+x.id)}`:`<div class="row">${tsel(x,"m","of-"+x.id)}<button class="sm p" data-ofight="${esc(x.id)}">Fight</button></div>`)).join("")||'<p class="muted">No AI units are in combat. Tick In combat on an AI unit if it is.</p>'}${aiPanel()}`;break}
+    ${fg.map(x=>urow(x,x.fought?`<div class="small good">Fought</div>${res("f"+x.id)}`:`<div class="row">${tsel(x,"m","of-"+x.id,null,SM.on(P)&&SM.placed(x)?2.01:null)}<button class="sm p" data-ofight="${esc(x.id)}">Fight</button></div>`)).join("")||'<p class="muted">No AI units are in combat. Tick In combat on an AI unit if it is.</p>'}${aiPanel()}`;break}
   case "end":body=`<p>End of ${aiTurn?"the AI's":"your"} turn. Score anything your mission scores at the end of the turn, for ${aiTurn?"the AI":"you"}.</p>${prim?cardHtml(prim,"",true):""}${aiTurn&&P.hand.length?`<p class="small">Check the AI's secondary missions: ${P.hand.map((n,i)=>`<button class="sm" data-osec="${i}|win">${esc(n)}: +${soloVpOf(n)} VP</button>`).join(" ")}</p>`:""}`;break;
   case "over":body=`<h2>${P.vpT.me>P.vpT.ai?"You win":P.vpT.me<P.vpT.ai?"The AI wins":"It's a draw"}: ${P.vpT.me} to ${P.vpT.ai} VP</h2><div class="row"><button id="onew" class="p">New solo game</button></div>`;break}
   function aiPanel(){const tg=aiLive.filter(x=>!x.res);if(!tg.length)return "";return `<div class="card" style="margin-top:10px"><h3 style="margin-top:0">Roll the AI's saves</h3><p class="small muted">After you roll to hit and to wound, tell the app how many wounds got through, and it rolls the AI's saves and Feel No Pain.</p>
@@ -1879,6 +1926,7 @@ function viewSolo(){
   app.innerHTML=`<main style="padding-bottom:110px"><div class="row"><h1 style="margin:0">Solo game</h1><span class="sp"></span><button class="ghost sm" id="oquit">End this game</button></div>
   <div class="counters">${vp("me","Your VP")}${vp("ai","AI VP")}<div class="counter"><span>Your CP</span><button data-ocp="me|-1" aria-label="Spend 1 CP">−</button><b>${P.cp.me}</b><button data-ocp="me|1" aria-label="Add 1 CP">+</button></div><div class="counter"><span>AI CP</span><b>${P.cp.ai}</b></div></div>
   ${!aiLive.length&&st.k!=="over"?'<div class="note">Every AI unit is destroyed. You can go straight to the end: tap End this game, or keep scoring to round 5.</div>':""}<section class="stepcard"><div class="muted small">${st.r?`Battle round ${st.r}`:"Setup"}</div><h2>${esc(st.t)}</h2>${body}</section>
+  ${st.k!=="over"?SM.html(P,st,P.mapSel):""}
   ${st.k!=="deploy"?mineHtml+aiHtml:""}
   <details class="grp"><summary><b>Game log</b> <span class="muted small">newest first</span></summary><div class="plog small">${recent.map(l=>`<div class="${esc(l.k)}">${esc(l.t)}</div>`).join("")}</div><button class="sm" id="ocopy">Copy the whole log</button></details>
   </main>`;
@@ -1907,16 +1955,188 @@ function viewSolo(){
     const t=byId(tid);const all=soloShootWeps(x);const on=[...app.querySelectorAll(`[data-ow="${x.id}"]`)].filter(c=>c.checked).map(c=>all[+c.value]).filter(Boolean);
     if(!on.length){flash("Tick at least one weapon in range.");return}P.res["s"+x.id]=soloFire(P,x,t,on,!!x._half,!!x._cover).map(l=>l.t);saveSolo();render()});
   app.querySelectorAll("[data-ocroll]").forEach(b=>b.onclick=()=>{const x=byId(b.dataset.ocroll);const tid=$("oc-"+x.id).value;if(!tid){P.res["c"+x.id]=["No target within 12\", so it doesn't charge.","done"];saveSolo();render();return}
-    const t=byId(tid);const a=PR.d6(),c=PR.d6();const line=`${x.name} charges ${t.name}: rolled ${a+c}" (${a}+${c}). If ${t.name} is ${a+c}" or less away (closest models, minus 1" for engagement range in practice: within ${a+c+1}"), move it into base contact.`;
+    const t=byId(tid);if(SM.on(P)&&SM.placed(x)&&SM.placed(t)){const need=Math.max(2,Math.ceil(SM.d(x,t)-2));let a=PR.d6(),c=PR.d6(),txt=`${x.name} charges ${t.name} (${SM.inch(SM.d(x,t))} away, needs ${need}): rolled ${a+c}.`;
+      if(a+c<need&&PR.lv(P,"ai")>=2&&P.cp.ai>=1&&P.rrUsed!==P.step){P.cp.ai--;P.rrUsed=P.step;a=PR.d6();c=PR.d6();txt+=` It uses Command Re-roll (1 CP): ${a+c}.`}
+      if(a+c>=need){const L=SM.cd(x,t),k=Math.max(0,(L-SM.R(x)-SM.R(t)-0.5))/L;x.sx=x.mx;x.sy=x.my;x.mx+= (t.mx-x.mx)*k;x.my+=(t.my-x.my)*k;x.chg=true;x.eng=true;t.eng=true;txt+=` It makes it: move it into base contact with ${t.name}, as its marker shows.`;PR.log(P,`${x.name} makes its charge into ${t.name}.`,"ai")}
+      else{txt+=" It fails and stays where it is.";PR.log(P,`${x.name} fails its charge.`,"ai")}
+      P.res["c"+x.id]=[txt,"done"];P.mapLines=[{a:x.id,b:t.id,c:"#ffd54a"}];SM.engage(P);saveSolo();render();return}
+    const a=PR.d6(),c=PR.d6();const line=`${x.name} charges ${t.name}: rolled ${a+c}" (${a}+${c}). If ${t.name} is ${a+c}" or less away (closest models, minus 1" for engagement range in practice: within ${a+c+1}"), move it into base contact.`;
     x._ct=t.id;P.res["c"+x.id]=[line,"ask"];PR.log(P,`${x.name} declares a charge on ${t.name} and rolls ${a+c}".`,"ai");saveSolo();render()});
   app.querySelectorAll("[data-ochg]").forEach(b=>b.onclick=()=>{const [id,k]=b.dataset.ochg.split("|");const x=byId(id);const t=byId(x._ct);if(k==="ok"){x.chg=true;x.eng=true;if(t)t.eng=true;P.res["c"+id]=[`${x.name} made its charge into ${t?.name||"your unit"} and fights first.`,"done"];PR.log(P,`${x.name} makes its charge.`,"ai")}else{P.res["c"+id]=[`${x.name} didn't make it and stays where it is.`,"done"];PR.log(P,`${x.name} fails its charge.`,"ai")}saveSolo();render()});
   app.querySelectorAll("[data-ofight]").forEach(b=>b.onclick=()=>{const x=byId(b.dataset.ofight);const tid=$("of-"+x.id).value;if(!tid){x.fought=true;P.res["f"+x.id]=["It isn't fighting this phase."];saveSolo();render();return}P.res["f"+x.id]=soloFight(P,x,byId(tid)).map(l=>l.t);saveSolo();render()});
   const sv=$("osave");if(sv)sv.onclick=()=>{const t=byId($("osu").value);const n=Math.max(0,parseInt($("osn").value)||0),ap=+$("osap").value,D=($("osd").value||"1").trim(),m=Math.max(0,parseInt($("osm").value)||0);if(!t||(!n&&!m)){flash("Type how many wounds got through.");return}
     const n0=P.log.length;PR.saves(P,t,n,ap,D,m);P.res.sv=P.log.slice(n0).map(l=>l.t);saveSolo();render()};
+  const applyMove=x=>{const o=P.orders[x.id];if(!o||o.dx==null||o.done)return;if(x.res&&o.mt==="arrive"){x.res=false;PR.log(P,`${x.name} arrives from reserves.`,"ai")}x.sx=x.mx??o.dx;x.sy=x.my??o.dy;x.mx=o.dx;x.my=o.dy;x.mt=o.mt;const M0=parseInt(PR.prof(x,x.models[0]).M)||0;x.lim=o.mt==="adv"?M0+(o.adv||0):o.mt==="arrive"?999:M0;x.advRoll=o.adv;if(o.mt==="adv"){x.adv=true}if(o.mt==="fb")x.fb=true;o.done=true};
+  app.querySelectorAll("[data-omove]").forEach(b=>b.onclick=()=>{applyMove(byId(b.dataset.omove));SM.engage(P);saveSolo();render()});
+  const ma=$("omoveall");if(ma)ma.onclick=()=>{for(const x of aiLive)applyMove(x);SM.engage(P);saveSolo();render()};
+  SM.wire(P,st);
   const cp=$("ocopy");if(cp)cp.onclick=()=>copyText(P.log.map(l=>l.t).join("\n"),"Game log copied.");
   const nw=$("onew");if(nw)nw.onclick=()=>{S.solo=null;saveSolo();render()};
   $("oquit").onclick=()=>confirmBox("End this solo game?","Its log stays in Past games.","End game",()=>{if(S.history){const id=uid();S.history[id]={id,date:Date.now(),army:`Solo: ${S.lists[P.myListId]?.name||"your army"} v ${P.aiName}`,vp:P.vpT.me,opp:P.vpT.ai,round:P.r,log:P.log.map(l=>l.t).join("\n").slice(0,60000)};saveDoc(S.base+"history/games/"+id,S.history[id])}S.solo=null;saveSolo();render()});
 }
+
+/* ---------- battlefield map for solo games: 44" by 60", positions in inches ---------- */
+const SM={W:44,H:60,PXIN:11.72,IMG:{w:691,h:1081,x0:88,y0:330}};
+SM.kw=(x,k)=>PR.kw(x,k);
+SM.baseR=x=>{if(SM.kw(x,"Titanic"))return 3;if(SM.kw(x,"Monster")||SM.kw(x,"Vehicle")){const w=+PR.prof(x,x.models[0]||{pi:0}).W||8;return w>=14?2.2:1.6}
+  if(SM.kw(x,"Mounted")||SM.kw(x,"Beasts")||SM.kw(x,"Swarm")||SM.kw(x,"Bikes"))return 1;const w=+PR.prof(x,x.models[0]||{pi:0}).W||1;return w>=3?0.8:0.63};
+SM.R=x=>{const n=Math.max(1,x.models.length);const b=SM.baseR(x);return n>1?Math.min(6,b*Math.sqrt(n)*1.15):b};
+SM.placed=x=>PR.alive(x)&&!x.res&&x.mx!=null;
+SM.cd=(a,b)=>Math.hypot(a.mx-b.mx,a.my-b.my);
+SM.d=(a,b)=>Math.max(0,SM.cd(a,b)-SM.R(a)-SM.R(b));
+SM.dPt=(x,px,py)=>Math.max(0,Math.hypot(x.mx-px,x.my-py)-SM.R(x));
+SM.dObj=(x,o)=>Math.max(0,Math.hypot(x.mx-o.x,x.my-o.y)-SM.R(x)-0.8);
+SM.r1=v=>Math.round(v*10)/10;
+SM.inch=v=>`${v<10?SM.r1(v):Math.round(v)}"`;
+SM.on=P=>!!(P.map&&P.map.on);
+SM.foes=(P,x)=>P.units.filter(z=>z.side!==x.side&&SM.placed(z));
+SM.friends=(P,x)=>P.units.filter(z=>z.side===x.side&&z!==x&&SM.placed(z));
+SM.ctrl=(P,o)=>{let a=0,b=0;for(const x of P.units){if(!SM.placed(x)||x.bs)continue;if(SM.dObj(x,o)<=3){const oc=x.models.reduce((t,m)=>t+(+PR.prof(x,m).OC||0),0);if(x.side==="me")a+=oc;else b+=oc}}return a>b?"me":b>a?"ai":""};
+SM.home=(P,side)=>{const k=(P.map.me==="att")===(side==="me")?"home_att":"home_def";return (P.map.obj||[]).find(o=>o.k===k)};
+SM.engage=P=>{if(!SM.on(P))return;for(const x of P.units){if(!SM.placed(x))continue;x.eng=SM.foes(P,x).some(e=>SM.d(x,e)<=2)}};
+SM.clampBoard=(x,px,py)=>{const r=SM.R(x);return [Math.max(r,Math.min(SM.W-r,px)),Math.max(r,Math.min(SM.H-r,py))]};
+/* default objectives when no layout is picked */
+SM.defObj=()=>[{k:"home_att",x:22,y:6},{k:"obj",x:10,y:22},{k:"centre",x:22,y:30},{k:"obj",x:34,y:38},{k:"home_def",x:22,y:54}];
+SM.setLayout=(P,v)=>{P.map.lay=v;const [pi,L]=(v||"").split("|");const pr=S.missions?.pairs?.[+pi];P.map.obj=JSON.parse(JSON.stringify(pr?.objs?.[L]||SM.defObj()))};
+SM.layoutUrl=P=>{const [pi,L]=(P.map.lay||"").split("|");return S.missions?.pairs?.[+pi]?.layouts?.[L]||""};
+/* put an army in its own half, around its home objective */
+SM.autoPlace=(P,side)=>{const h=SM.home(P,side)||{x:22,y:side==="me"?54:6};const top=h.y<30;const us=P.units.filter(x=>x.side===side&&PR.alive(x)&&!x.res);
+  let col=0,row=0,cx=4;for(const x of us){const r=SM.R(x);if(cx+r>SM.W-2){row++;cx=4}const y=top?3+row*6+r:SM.H-3-row*6-r;x.mx=cx+r;x.my=y;cx+=2*r+1.5;col++}};
+/* the drag limit for a unit right now, or null if it can't be dragged */
+SM.limit=(P,st,x)=>{if(P.mapFree)return {lim:999,why:"free"};if(st.k==="deploy"||st.k==="first")return {lim:999,why:"setup"};
+  if(x.side!==st.who&&st.k!=="fight")return null;
+  if(st.k==="movement"){if(!x.mt)return null;if(x.mt==="still")return {lim:0,why:"Remain stationary"};if(x.mt==="arrive")return {lim:999,why:"Arriving"};return {lim:x.lim||0,why:{normal:"Normal move",adv:"Advance",fb:"Fall back"}[x.mt]}}
+  if(st.k==="charge"&&x.mt==="charge")return {lim:x.lim||0,why:"Charge"};
+  if(st.k==="fight"&&x.mt==="pile")return {lim:3,why:"Pile in or consolidate"};
+  return null};
+SM.startMove=(x,type,lim)=>{if(x.sx==null||x._moved!==1){x.sx=x.mx;x.sy=x.my}x.mt=type;x.lim=lim;x._moved=1};
+/* where a move may end: checks after letting go */
+SM.check=(P,st,x)=>{const foes=SM.foes(P,x);const near=foes.filter(e=>SM.d(x,e)<=2);
+  if(st.k==="movement"){if(x.mt==="arrive"){const bad=foes.find(e=>SM.d(x,e)<=9);if(bad)return `It has to be set up more than 9" from all enemy units, and ${bad.name} is ${SM.inch(SM.d(x,bad))} away.`;
+      if(!/Deep Strike/.test(PR.core(x))){const edge=Math.min(x.mx,x.my,SM.W-x.mx,SM.H-x.my)-SM.R(x);if(edge>6.05)return `From reserves without Deep Strike, it has to be set up within 6" of a battlefield edge.`}return ""}
+    if((x.mt==="normal"||x.mt==="adv")&&near.length)return `A ${x.mt==="adv"?"Advance":"Normal"} move can't end within Engagement Range (2") of ${near[0].name}.`;
+    if(x.mt==="fb"&&near.length)return `A Fall Back move has to end out of Engagement Range of ${near[0].name}.`}
+  if(st.k==="charge"&&x.mt==="charge"){const t=P.units.find(z=>z.id===x.ct);if(t&&SM.d(x,t)>2)return `The charge has to end within Engagement Range (2") of ${t.name}. It's ${SM.inch(SM.d(x,t))} away.`;
+    const other=near.find(e=>e.id!==x.ct);if(other)return `A charge can't end engaged with a unit it didn't charge (${other.name}).`}
+  return ""};
+/* AI planning on the map */
+SM.pickFoe=(P,x,kind,cands)=>{const cs=cands||SM.foes(P,x);if(!cs.length)return null;const fake={...P,units:P.units};const sorted=cs.slice().sort((a,b)=>SM.d(x,a)-SM.d(x,b));
+  return PR.pick(P,x,sorted,kind)||sorted[0]};
+SM.towards=(x,tx,ty,len)=>{const dx=tx-x.mx,dy=ty-x.my,L=Math.hypot(dx,dy)||1;const k=Math.min(len,L)/L;return [x.mx+dx*k,x.my+dy*k]};
+SM.legalEnd=(P,x,px,py,gap)=>SM.foes(P,x).every(e=>Math.hypot(px-e.mx,py-e.my)-SM.R(x)-SM.R(e)>(gap??2.05));
+SM.walk=(P,x,tx,ty,len,gap)=>{let best=[x.mx,x.my];const L=Math.min(len,Math.hypot(tx-x.mx,ty-x.my));for(let s=0.25;s<=L+1e-6;s+=0.25){const [px,py]=SM.towards(x,tx,ty,s);const [cx,cy]=SM.clampBoard(x,px,py);if(SM.legalEnd(P,x,cx,cy,gap))best=[cx,cy];else break}return best};
+SM.plan=(P,x)=>{const M=parseInt(PR.prof(x,x.models[0]).M)||0;const lv=PR.lv(P,"ai");const foes=SM.foes(P,x);const F=f=>PR.F(P,"ai",f);
+  if(x.res){if(P.r<2)return {t:"Stays in reserves until round 2.",mt:"wait"};const ds=/Deep Strike/.test(PR.core(x));const tgt=x.melee?SM.pickFoe(P,x,"m"):null;
+    let best=null,bs=1e9;for(let px=1;px<SM.W;px+=1)for(let py=1;py<SM.H;py+=1){const ok=foes.every(e=>Math.hypot(px-e.mx,py-e.my)-SM.R(x)-SM.R(e)>9.1);if(!ok)continue;
+      if(!ds&&Math.min(px,py,SM.W-px,SM.H-py)-SM.R(x)>6)continue;const myh=SM.home(P,"me");if(!ds&&P.r===2&&myh&&Math.abs(py-myh.y)<12)continue;
+      let sc;if(tgt)sc=Math.hypot(px-tgt.mx,py-tgt.my);else{const os=(P.map.obj||[]).filter(o=>SM.ctrl(P,o)!=="ai");sc=os.length?Math.min(...os.map(o=>Math.hypot(px-o.x,py-o.y))):Math.min(...foes.map(e=>Math.hypot(px-e.mx,py-e.my)),99)}
+      if(sc<bs){bs=sc;best=[px,py]}}
+    if(!best)return {t:"There's nowhere legal to set it up yet, so it stays in reserves.",mt:"wait"};
+    return {t:`Arrives from reserves${ds?" by Deep Strike":""}: set it up where the arrow points, more than 9" from all your units${tgt?`, as close as it can get to ${tgt.name}`:", near an objective"}.`,mt:"arrive",dx:best[0],dy:best[1]}}
+  if(!M)return {t:"Doesn't move.",mt:"still"};
+  if(x.eng){if(x.melee||!PR.half(x))return {t:"Stays in combat and fights.",mt:"still"};const h=SM.home(P,"ai")||{x:x.mx,y:x.my<30?2:58};const [dx,dy]=SM.walk(P,x,h.x,h.y,M,2.05);return {t:`Falls back ${SM.inch(Math.hypot(dx-x.mx,dy-x.my))} toward its home objective. It can't shoot or charge this turn.`,mt:"fb",dx,dy}}
+  if(F("easy")&&PR.rnd()<0.5)return {t:"Holds its position this turn.",mt:"still"};
+  if(PR.isChar(x)&&x.start===1&&!SM.kw(x,"Monster")&&!SM.kw(x,"Vehicle")){const fr=SM.friends(P,x).filter(z=>!z.res&&!(PR.isChar(z)&&z.start===1)).sort((a,b)=>SM.cd(x,a)-SM.cd(x,b))[0];
+    if(fr){const [dx,dy]=SM.walk(P,x,fr.mx,fr.my,Math.max(0,Math.min(M,SM.cd(x,fr)-SM.R(fr)-SM.R(x)-0.5)),2.05);return {t:`Moves with ${fr.name}, staying close to it.`,mt:"normal",dx,dy}}}
+  if(x.melee){const t=SM.pickFoe(P,x,"m");if(!t)return {t:"No enemy in sight: stays put.",mt:"still"};const gap=SM.d(x,t);
+    let [dx,dy]=SM.walk(P,x,t.mx,t.my,M,2.05);const after=Math.max(0,Math.hypot(dx-t.mx,dy-t.my)-SM.R(x)-SM.R(t));
+    const rng0=Math.max(0,...PR.weapons(x,"r").map(([w])=>PR.range(w)));const shootable=foes.some(e=>SM.d(x,e)<=rng0+M);
+    const canAdv=!F("easy")&&(F("adv")||!PR.weapons(x,"r").length||(after>12&&!shootable));
+    if(after>9&&canAdv){const a=PR.d6();[dx,dy]=SM.walk(P,x,t.mx,t.my,M+a,2.05);return {t:`Advances toward ${t.name} (rolled ${a}, so up to ${M+a}"). It won't charge this turn.`,mt:"adv",adv:a,dx,dy,ct:t.id}}
+    return {t:`Normal move toward ${t.name}, up to ${M}". It ends about ${SM.inch(after)} from it${after<=12?", ready to charge":""}.`,mt:"normal",dx,dy,ct:t.id}}
+  const rng=Math.max(0,...PR.weapons(x,"r").map(([w])=>PR.range(w)));const inR=foes.filter(e=>SM.d(x,e)<=rng);
+  const opri=o=>Math.hypot(o.x-x.mx,o.y-x.my)-(F("obj2")&&SM.ctrl(P,o)==="me"?8:0);const os=(P.map.obj||[]).filter(o=>SM.ctrl(P,o)!=="ai").sort((a,b)=>opri(a)-opri(b));
+  if(F("threat")&&inR.length){const thr=foes.filter(e=>e.melee).some(e=>SM.d(x,e)<=(parseInt(PR.prof(e,e.models[0]).M)||0)+9);if(thr&&!(P.map.obj||[]).some(o=>SM.dObj(x,o)<=3))return {t:`Holds back out of reach of your melee units and shoots ${inR.length>1?"from here":inR[0].name}.`,mt:"still"}}
+  const o=os[0];if(o&&SM.dObj(x,o)>2.5){const [dx,dy]=SM.walk(P,x,o.x,o.y,Math.min(M,Math.max(0,Math.hypot(o.x-x.mx,o.y-x.my)-1.5)),2.05);return {t:`Normal move toward the objective at the arrow, up to ${M}", to take it. Use cover where you can.`,mt:"normal",dx,dy}}
+  if(!inR.length&&foes.length){const t=foes.slice().sort((a,b)=>SM.d(x,a)-SM.d(x,b))[0];const want=Math.max(0,SM.d(x,t)-rng+1);const [dx,dy]=SM.walk(P,x,t.mx,t.my,Math.min(M,want),2.05);return {t:`Moves up to ${M}" to get ${t.name} in range of its guns (${rng}").`,mt:"normal",dx,dy}}
+  return {t:"Stays still on its objective and shoots (Heavy weapons get +1 to hit).",mt:"still"}};
+/* drawing */
+SM.svg=(P,st,sel)=>{const s=SM.PXIN,I=SM.IMG;const url=SM.layoutUrl(P);const units=P.units.filter(SM.placed);const selU=P.units.find(z=>z.id===sel);
+  const ini=n=>n.replace(/[^A-Za-z ]/g,"").split(/\s+/).filter(w=>w&&!/^(of|the|with|in|and)$/i.test(w)).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";
+  const bg=url?`<image href="${esc(url)}" x="${-I.x0/s}" y="${-I.y0/s}" width="${I.w/s}" height="${I.h/s}" preserveAspectRatio="none"/>`:`<rect width="44" height="60" fill="#d9d4c7"/><rect width="44" height="12" fill="#9b1c1f" opacity=".75"/><rect y="48" width="44" height="12" fill="#2d4f6e" opacity=".75"/>${Array.from({length:11},(_,i)=>`<line x1="${i*4+4}" y1="0" x2="${i*4+4}" y2="60" stroke="#0002" stroke-width=".06"/>`).join("")}${Array.from({length:14},(_,i)=>`<line x1="0" y1="${i*4+4}" x2="44" y2="${i*4+4}" stroke="#0002" stroke-width=".06"/>`).join("")}`;
+  const objs=(P.map.obj||[]).map((o,i)=>{const c=SM.ctrl(P,o);const col=c==="me"?"#4aa3ff":c==="ai"?"#ff5a5a":"#f3e9c6";return `<g data-mobj="${i}" class="mobj" transform="translate(${o.x},${o.y})"><circle r="3.8" fill="none" stroke="${col}" stroke-width=".25" stroke-dasharray=".6 .5" opacity=".9"/><rect x="-.9" y="-.9" width="1.8" height="1.8" transform="rotate(45)" fill="${col}" stroke="#000" stroke-width=".12"/>${P.mapObjEdit?`<circle r="2.2" fill="transparent"/>`:""}</g>`}).join("");
+  let extra="";
+  if(selU&&SM.placed(selU)){const L=SM.limit(P,st,selU);if(L&&L.lim<900&&selU.sx!=null)extra+=`<circle cx="${selU.sx}" cy="${selU.sy}" r="${L.lim+0.001}" fill="#ffd54a22" stroke="#ffd54a" stroke-width=".18" stroke-dasharray=".8 .5"/><circle cx="${selU.sx}" cy="${selU.sy}" r=".35" fill="#ffd54a"/>`;
+    if(selU.mt==="arrive"||(st.k==="movement"&&selU.res))for(const e of SM.foes(P,selU))extra+=`<circle cx="${e.mx}" cy="${e.my}" r="${9+SM.R(e)}" fill="#ff000014" stroke="#ff5a5a" stroke-width=".12"/>`;
+    if(st.k==="charge"&&selU.mt!=="charge"&&selU.side===st.who)extra+=`<circle cx="${selU.mx}" cy="${selU.my}" r="${12+SM.R(selU)}" fill="none" stroke="#ffffffaa" stroke-width=".15" stroke-dasharray="1 .6"/>`}
+  for(const x of units){const o=P.orders?.[x.id];if(st.k==="movement"&&st.who==="ai"&&x.side==="ai"&&o&&o.dx!=null&&!o.done){const len=Math.hypot(o.dx-x.mx,o.dy-x.my);if(len>0.3)extra+=`<line x1="${x.mx}" y1="${x.my}" x2="${o.dx}" y2="${o.dy}" stroke="#ffd54a" stroke-width=".35" marker-end="url(#ah)"/><text x="${(x.mx+o.dx)/2+0.6}" y="${(x.my+o.dy)/2}" font-size="1.6" fill="#fff" stroke="#000" stroke-width=".25" paint-order="stroke">${SM.inch(len)}</text>`}}
+  for(const ln of (P.mapLines||[])){const a=P.units.find(z=>z.id===ln.a),b=P.units.find(z=>z.id===ln.b);if(a&&b&&SM.placed(a)&&SM.placed(b))extra+=`<line x1="${a.mx}" y1="${a.my}" x2="${b.mx}" y2="${b.my}" stroke="${ln.c||"#fff"}" stroke-width=".22" stroke-dasharray=".7 .4"/><text x="${(a.mx+b.mx)/2+0.5}" y="${(a.my+b.my)/2-0.4}" font-size="1.5" fill="#fff" stroke="#000" stroke-width=".25" paint-order="stroke">${SM.inch(SM.d(a,b))}</text>`}
+  const mk=units.map(x=>{const r=SM.R(x);const me=x.side==="me";const on=x.id===sel;return `<g class="munit" data-mu="${esc(x.id)}" transform="translate(${x.mx},${x.my})"><circle r="${Math.max(r,2.4)}" fill="transparent"/><circle r="${r}" fill="${me?"#2b6cb0":"#c53030"}" fill-opacity=".85" stroke="${on?"#ffd54a":"#fff"}" stroke-width="${on?.4:.15}"/>${x.bs?`<circle r="${r+0.35}" fill="none" stroke="#b28cff" stroke-width=".25"/>`:""}<text text-anchor="middle" dy=".55" font-size="${Math.min(1.6,Math.max(1,r*0.9))}" fill="#fff" font-weight="700" pointer-events="none">${esc(ini(x.name))}</text></g>`}).join("");
+  return `<svg id="msvg" viewBox="0 0 44 60" style="width:100%;display:block;touch-action:pan-x pan-y;background:#222" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ffd54a"/></marker></defs>${bg}${objs}${extra}${mk}<text x="43.5" y="59.4" text-anchor="end" font-size="1.2" fill="#fff" opacity=".8">44" × 60"</text></svg>`};
+SM.panel=(P,st,x)=>{if(!x)return `<p class="small muted">Tap a unit on the map to select it${st.k==="movement"?", pick how it moves, then drag it. The yellow circle shows how far it can go":""}.${P.units.some(z=>PR.alive(z)&&!z.res&&z.mx==null)?" Units not on the map yet are listed below it: tap one, then tap the map to place it.":""}</p>`;
+  const M=parseInt(PR.prof(x,x.models[0]||{pi:0}).M)||0;const mine=x.side==="me";const foes=SM.placed(x)?SM.foes(P,x).sort((a,b)=>SM.d(x,a)-SM.d(x,b)):[];
+  let h=`<div class="row"><b>${esc(x.name)}</b><span class="sp small muted">${esc(soloStatus(x))}${M?` · M ${M}"`:""}</span></div>`;
+  if(foes.length)h+=`<div class="small muted">Nearest enemy: ${esc(foes[0].name)}, about ${SM.inch(SM.d(x,foes[0]))} edge to edge.</div>`;
+  if(x.mx==null&&PR.alive(x)&&!x.res)h+=`<div class="small">Tap the map where it stands.</div>`;
+  const moveSide=st.k==="movement"&&x.side===st.who;
+  if(moveSide&&SM.placed(x)){const eng=x.eng;
+    if(!x.mt)h+=`<div class="small" style="margin-top:4px">How does it move?</div><div class="row" style="flex-wrap:wrap">${eng?"":`<button class="sm p" data-mmt="normal">Normal move (${M}")</button><span class="row" style="gap:4px"><input id="madv" type="number" min="1" max="6" placeholder="D6" style="width:58px" aria-label="Advance roll"><button class="sm" data-mmt="adv">Advance</button>${mine?"":`<button class="sm ghost" data-mmt="advroll">Roll it</button>`}</span>`}${eng?`<button class="sm p" data-mmt="fb">Fall back (${M}")</button>`:""}<button class="sm ghost" data-mmt="still">Remain stationary</button></div>`;
+    else h+=`<div class="small" style="margin-top:4px"><b>${esc({normal:"Normal move",adv:`Advance (${M}+${x.advRoll||0} = ${x.lim}")`,fb:"Fall back",still:"Remain stationary",arrive:"Arriving from reserves"}[x.mt]||x.mt)}</b>${x.mt==="normal"||x.mt==="fb"?` up to ${x.lim}"`:""}. ${x.mt==="adv"?"Only Assault weapons can shoot, and it can't charge.":x.mt==="fb"?"It can't shoot or charge this turn.":x.mt==="still"?"Heavy weapons get +1 to hit.":""} Moved ${SM.inch(x.sx!=null?Math.hypot(x.mx-x.sx,x.my-x.sy):0)}.</div><div class="row"><button class="sm ghost" data-mmt="undo">Undo this move</button></div>`}
+  if(moveSide&&x.res&&P.r>=2&&PR.alive(x))h+=`<div class="row"><button class="sm p" data-mmt="arrive">Set it up from reserves</button></div><p class="small muted">Tap the map where it arrives: more than 9" from every enemy${/Deep Strike/.test(PR.core(x))?"":", within 6\" of a battlefield edge"}.</p>`;
+  if(st.k==="charge"&&x.side===st.who&&SM.placed(x)&&mine&&!x.chg){const cs=foes.filter(e=>SM.d(x,e)<=12);
+    if(x.mt==="charge")h+=`<div class="small">Charging ${esc(P.units.find(z=>z.id===x.ct)?.name||"")} with a roll of ${x.lim}". Drag it into Engagement Range (2").</div><div class="row"><button class="sm ghost" data-mmt="undo">Undo the charge move</button></div>`;
+    else if(x.adv||x.fb)h+=`<div class="small muted">It ${x.adv?"advanced":"fell back"}, so it can't charge.</div>`;
+    else if(x.eng)h+=`<div class="small muted">It's already in combat.</div>`;
+    else if(cs.length)h+=`<div class="row" style="flex-wrap:wrap"><select id="mct" class="sm">${cs.map(e=>`<option value="${esc(e.id)}">${esc(e.name)} · ${SM.inch(SM.d(x,e))}, needs ${Math.max(2,Math.ceil(SM.d(x,e)-2))}+</option>`).join("")}</select><input id="mcr" type="number" min="2" max="12" placeholder="2D6" style="width:62px" aria-label="Charge roll"><button class="sm p" data-mmt="charge">Charge</button></div>`;
+    else h+=`<div class="small muted">No AI unit within 12".</div>`}
+  if(st.k==="fight"&&SM.placed(x)&&mine)h+=x.mt==="pile"?`<div class="small">Pile in or consolidate: up to 3", ending closer to the nearest enemy.</div><div class="row"><button class="sm ghost" data-mmt="undo">Undo</button></div>`:`<div class="row"><button class="sm" data-mmt="pile">Pile in or consolidate (3")</button></div>`;
+  return h};
+SM.html=(P,st,sel)=>{if(!SM.on(P))return "";const off=P.units.filter(x=>PR.alive(x)&&!x.res&&x.mx==null);const z=P.mapZoom||1;
+  return `<style>#msvg .munit,#msvg .mobj{touch-action:none;cursor:grab}#msvg text{user-select:none;-webkit-user-select:none}</style><details class="grp" open id="mapgrp"><summary><b>Battlefield map</b> <span class="muted small">drag units to match your table</span></summary>
+  <div class="row small" style="gap:6px;flex-wrap:wrap;margin:6px 0"><button class="sm ghost" data-mz="-1" aria-label="Smaller map">−</button><button class="sm ghost" data-mz="1" aria-label="Bigger map">+</button>${st.k==="deploy"?`<button class="sm" data-mauto="ai">Set up the AI for me</button><button class="sm" data-mauto="me">Set up my army for me</button><button class="sm ${P.mapObjEdit?"p":"ghost"}" id="mobjedit">${P.mapObjEdit?"Done moving objectives":"Move objectives"}</button>`:""}<label class="small" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="mfree" style="width:auto" ${P.mapFree?"checked":""}>Fix positions freely</label></div>
+  <div id="mwrap" style="overflow:auto;max-height:78vh;border-radius:8px"><div style="width:${100*z}%">${SM.svg(P,st,sel)}</div></div>
+  ${off.length?`<div class="row small" style="flex-wrap:wrap;gap:6px;margin-top:6px"><span class="muted">Not on the map:</span>${off.map(x=>`<button class="sm ${x.id===sel?"p":"ghost"}" data-msel="${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div>`:""}
+  ${P.mapMsg?`<div class="note small" style="margin-top:6px">${esc(P.mapMsg)}</div>`:""}<div id="mpanel" class="card" style="margin-top:6px">${SM.panel(P,st,P.units.find(z=>z.id===sel))}</div></details>`};
+SM.wire=(P,st)=>{const svg=$("msvg");if(!svg)return;const toIn=e=>{const b=svg.getBoundingClientRect();if(!b.width)return [0,0];return [(e.clientX-b.left)/b.width*SM.W,(e.clientY-b.top)/b.height*SM.H]};
+  const byId=id=>P.units.find(z=>z.id===id);const done=()=>{SM.engage(P);saveSolo();render()};
+  app.querySelectorAll("[data-mz]").forEach(b=>b.onclick=()=>{P.mapZoom=Math.max(1,Math.min(3,(P.mapZoom||1)+0.5*(+b.dataset.mz)));saveSolo();render()});
+  app.querySelectorAll("[data-mauto]").forEach(b=>b.onclick=()=>{SM.autoPlace(P,b.dataset.mauto);done()});
+  const oe=$("mobjedit");if(oe)oe.onclick=()=>{P.mapObjEdit=!P.mapObjEdit;render()};
+  const fr=$("mfree");if(fr)fr.onchange=()=>{P.mapFree=fr.checked;render()};
+  app.querySelectorAll("[data-msel]").forEach(b=>b.onclick=()=>{P.mapSel=b.dataset.msel;render()});
+  /* tap the map to place the selected unit */
+  svg.addEventListener("click",e=>{if(e.target.closest(".munit")||e.target.closest(".mobj"))return;const x=byId(P.mapSel);if(!x||!PR.alive(x))return;
+    const arriving=x.res&&x.mt==="arrive";if(x.mx!=null&&!arriving)return;const [px,py]=toIn(e);[x.mx,x.my]=SM.clampBoard(x,px,py);
+    if(arriving){x.res=false;x.sx=x.mx;x.sy=x.my;const bad=SM.check(P,st,x);if(bad){P.mapMsg=bad;x.res=true;x.mx=x.my=null}else{P.mapMsg="";PR.log(P,`${x.name} arrives from reserves.`,x.side)}}
+    done()});
+  /* dragging units */
+  let drag=null;
+  svg.querySelectorAll(".munit").forEach(g=>{g.addEventListener("pointerdown",e=>{const x=byId(g.dataset.mu);if(!x)return;e.preventDefault();
+      const L=SM.limit(P,st,x);const [px,py]=toIn(e);drag={x,g,L,ox:x.mx-px,oy:x.my-py,start:[x.mx,x.my],moved:false,sx:e.clientX,sy:e.clientY};try{g.setPointerCapture(e.pointerId)}catch(_){}});
+    g.addEventListener("pointermove",e=>{if(!drag||drag.g!==g)return;if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<4)return;drag.moved=true;if(!drag.L||drag.L.lim<=0)return;
+      const x=drag.x;let [px,py]=toIn(e);px+=drag.ox;py+=drag.oy;[px,py]=SM.clampBoard(x,px,py);
+      if(drag.L.lim<900&&x.sx!=null){const d=Math.hypot(px-x.sx,py-x.sy);if(d>drag.L.lim){const k=drag.L.lim/d;px=x.sx+(px-x.sx)*k;py=x.sy+(py-x.sy)*k}}
+      x.mx=px;x.my=py;g.setAttribute("transform",`translate(${px},${py})`);const lab=$("mpanel");if(lab&&x.sx!=null&&drag.L.lim<900)lab.querySelector(".mlive")?.remove(),lab.insertAdjacentHTML("afterbegin",`<div class="mlive small"><b>${SM.inch(Math.hypot(px-x.sx,py-x.sy))} of ${SM.inch(drag.L.lim)}</b></div>`)});
+    g.addEventListener("pointercancel",e=>g.dispatchEvent(new PointerEvent("pointerup",{clientX:e.clientX,clientY:e.clientY,pointerId:e.pointerId})));
+    g.addEventListener("pointerup",e=>{if(!drag||drag.g!==g)return;const x=drag.x,L=drag.L,moved=drag.moved;drag=null;
+      if(!moved){P.mapSel=x.id;P.mapMsg=L||st.k!=="movement"||x.side!==st.who?"":"";render();return}
+      if(!L){P.mapSel=x.id;render();return}
+      if(L.lim<900){const bad=SM.check(P,st,x);if(bad){P.mapMsg=bad;[x.mx,x.my]=drag?drag.start:(x._ok||[x.sx,x.sy]);if(x._ok){x.mx=x._ok[0];x.my=x._ok[1]}else{x.mx=x.sx;x.my=x.sy}}else{P.mapMsg="";x._ok=[x.mx,x.my]}}
+      else{x._ok=[x.mx,x.my];P.mapMsg=""}
+      P.mapSel=x.id;done()})});
+  /* dragging objectives in setup */
+  if(P.mapObjEdit)svg.querySelectorAll(".mobj").forEach(g=>{let on=false;g.style.cursor="move";g.addEventListener("pointerdown",e=>{on=true;e.preventDefault();try{g.setPointerCapture(e.pointerId)}catch(_){}});
+    g.addEventListener("pointermove",e=>{if(!on)return;const o=P.map.obj[+g.dataset.mobj];[o.x,o.y]=toIn(e).map((v,i)=>Math.max(0.5,Math.min(i?59.5:43.5,v)));g.setAttribute("transform",`translate(${o.x},${o.y})`)});
+    g.addEventListener("pointerup",()=>{if(on){on=false;saveSolo();render()}})});
+  /* the unit panel's buttons */
+  app.querySelectorAll("[data-mmt]").forEach(b=>b.onclick=()=>{const x=byId(P.mapSel);if(!x)return;const M=parseInt(PR.prof(x,x.models[0]||{pi:0}).M)||0;const k=b.dataset.mmt;P.mapMsg="";
+    if(k==="normal"){SM.startMove(x,"normal",M)}
+    if(k==="adv"||k==="advroll"){let a=k==="advroll"?PR.d6():parseInt($("madv")?.value);if(!(a>=1&&a<=6)){flash("Type the D6 you rolled for the Advance.");return}SM.startMove(x,"adv",M+a);x.advRoll=a;x.adv=true;PR.log(P,`${x.name} advances: rolled ${a}, so it can move up to ${M+a}".`,x.side)}
+    if(k==="fb"){SM.startMove(x,"fb",M);x.fb=true;PR.log(P,`${x.name} falls back.`,x.side)}
+    if(k==="still"){SM.startMove(x,"still",0);PR.log(P,`${x.name} remains stationary.`,x.side)}
+    if(k==="arrive"){x.mt="arrive";P.mapMsg=`Tap the map where ${x.name} arrives.`}
+    if(k==="undo"){if(x.sx!=null){x.mx=x.sx;x.my=x.sy}if(x.mt==="adv")x.adv=false;if(x.mt==="fb")x.fb=false;if(x.mt==="charge"){x.chg=false}x.mt=null;x.lim=0;x._moved=0;x._ok=null}
+    if(k==="pile"){x.sx=x.mx;x.sy=x.my;x.mt="pile";x.lim=3}
+    if(k==="charge"){const t=byId($("mct").value);const roll=parseInt($("mcr").value);if(!t)return;if(!(roll>=2&&roll<=12)){flash("Type the 2D6 you rolled for the charge.");return}
+      const need=Math.max(2,Math.ceil(SM.d(x,t)-2));PR.log(P,`${x.name} charges ${t.name}: rolled ${roll}, needs about ${need}.`,"me");
+      const ow=soloOverwatch(P,x);if(!PR.alive(x)){done();return}
+      if(roll<need){P.mapMsg=`${roll} isn't enough: ${t.name} is about ${SM.inch(SM.d(x,t))} away, so the charge needs ${need}. ${x.name} stays where it is.${ow?" "+ow:""}`;x.chgFail=true}
+      else{x.sx=x.mx;x.sy=x.my;x.mt="charge";x.lim=roll;x.ct=t.id;x.chg=true;P.mapMsg=`Drag ${x.name} up to ${roll}" into Engagement Range of ${t.name}.${ow?" "+ow:""}`}}
+    done()})};
+/* Legendary and Hard AIs fire Overwatch when you charge, if they have CP */
+function soloOverwatch(P,x){const lv=PR.lv(P,"ai");if(lv<3||P.cp.ai<1||P.owUsed===P.step)return "";const sh=P.units.filter(z=>z.side==="ai"&&SM.placed(z)&&!z.eng&&PR.weapons(z,"r").length&&SM.d(z,x)<=24).sort((a,b)=>PR.exp(b,x,"r")-PR.exp(a,x,"r"))[0];if(!sh)return "";
+  P.cp.ai--;P.owUsed=P.step;const n0=P.log.length;PR.log(P,`The AI uses Fire Overwatch (1 CP): ${sh.name} shoots at ${x.name}, hitting only on 6s.`,"ai");for(const [w,c] of PR.weapons(sh,"r"))if(PR.range(w)>=SM.d(sh,x)&&!PR.has(w,"torrent")&&PR.alive(x))PR.attack(P,sh,x,w,c,{snap:1,half:false,cover:false,noSave:P.ownSaves});
+  return P.log.slice(n0).map(l=>l.t).join(" ")}
 
 /* ---------- boot ---------- */
 addEventListener("hashchange",()=>{render();window.scrollTo({top:0})});
