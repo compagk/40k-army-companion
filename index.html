@@ -260,8 +260,8 @@ function saveDoc(path,data){
   }else saveLocal();
 }
 function goLocal(e){const denied=/denied|permission|forbidden|not allowed|refus/i.test(String(e&&(e.code||e.message||e)));if(denied&&S.mode==="db"){S.mode="local";S.localOnly=true;try{localStorage.setItem(LKEY+".localonly","1")}catch(_){};saveLocal();flash("Saving on this device only. Ask the app's owner to add you as an Editor to save to your account.")}else flash("Couldn't save just now. Try again in a moment.")}
-function saveLocal(){try{localStorage.setItem(LKEY,JSON.stringify({lists:S.lists,game:S.game,decks:S.decks,prac:S.prac,history:S.history}))}catch(e){}}
-function loadLocal(){try{const d=JSON.parse(localStorage.getItem(LKEY)||"{}");S.lists=d.lists||{};S.game=d.game||null;S.decks=d.decks||{};S.prac=d.prac||null;S.history=d.history||{}}catch(e){}}
+function saveLocal(){try{localStorage.setItem(LKEY,JSON.stringify({lists:S.lists,game:S.game,decks:S.decks,prac:S.prac,solo:S.solo,history:S.history}))}catch(e){}}
+function loadLocal(){try{const d=JSON.parse(localStorage.getItem(LKEY)||"{}");S.lists=d.lists||{};S.game=d.game||null;S.decks=d.decks||{};S.prac=d.prac||null;S.solo=d.solo||null;S.history=d.history||{}}catch(e){}}
 const saveList=l=>{l.updated=Date.now();saveDoc(S.base+"lists/armies/"+l.id,l)};
 const deleteList=id=>{delete S.lists[id];saveDoc(S.base+"lists/armies/"+id,null)};
 const saveGame=()=>saveDoc(S.base+"game",S.game);
@@ -298,7 +298,7 @@ async function connectStorage(){
     if(lo){let canW=null;try{const user=await window.claude?.use?.("user");canW=user?await user.can("data.write"):null}catch(_){}
       if(canW===true){try{localStorage.removeItem(LKEY+".localonly")}catch(_){}}else{S.lists={};S.game=null;S.decks={};loadLocal();S.mode="local";S.localOnly=true}}
     S.game=S.game?JSON.parse(JSON.stringify(S.game)):null;
-    if(S.mode==="db"){try{const [pg,hs]=await Promise.all([db.doc(S.base?S.base+"practice":"game/practice").get(),db.collection(S.base?S.base+"history/games":"history").get()]);S.prac=pg.exists?JSON.parse(JSON.stringify(pg.data())):null;S.history={};hs.docs.forEach(d=>{const v=d.data();if(v&&v.id)S.history[v.id]=v})}catch(e){console.warn("extra",e)}
+    if(S.mode==="db"){try{const [pg,hs,sg]=await Promise.all([db.doc(S.base?S.base+"practice":"game/practice").get(),db.collection(S.base?S.base+"history/games":"history").get(),db.doc(S.base?S.base+"solo":"game/solo").get()]);S.prac=pg.exists?JSON.parse(JSON.stringify(pg.data())):null;S.solo=sg.exists?JSON.parse(JSON.stringify(sg.data())):null;S.history={};hs.docs.forEach(d=>{const v=d.data();if(v&&v.id)S.history[v.id]=v})}catch(e){console.warn("extra",e)}
       if(S.game?.sess&&me){S.sess={code:S.game.sess,me,name:S.game.sessName||"Player",meta:{order:[me],step:S.game.step},players:{},log:[],unsub:[]};try{const mt=await db.doc("sessions/"+S.game.sess).get();if(mt.exists){S.sess.meta=mt.data();S.game.step=S.sess.meta.step||0;setTimeout(sessListen,0)}else{delete S.game.sess;S.sess=null}}catch(e){S.sess=null}}}
     for(const k in S.lists)S.lists[k]=JSON.parse(JSON.stringify(S.lists[k]));
   }catch(e){console.warn(e);loadLocal();S.mode="local";S.dbError=true}
@@ -537,11 +537,11 @@ function miniUnit(fid,u,extra=""){
 
 /* ---------- views ---------- */
 function setNav(v){document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("on",a.getAttribute("href")==="#"+v))}
-function view(){const h=location.hash.slice(1);return ["armies","build","units","play","practice","data"].includes(h)?h:(Object.keys(S.lists).length?"play":"armies")}
+function view(){const h=location.hash.slice(1);return ["armies","build","units","play","practice","solo","data"].includes(h)?h:(Object.keys(S.lists).length?"play":"armies")}
 function render(){
   const v=view();setNav(v);
-  if(v==="armies")viewArmies();else if(v==="build")viewBuild();else if(v==="units")viewUnits();else if(v==="play")viewPlay();else if(v==="practice")viewPractice();else viewData();
-  document.querySelectorAll(".navbtns").forEach(n=>{if(v!=="play")n.remove()});
+  if(v==="armies")viewArmies();else if(v==="build")viewBuild();else if(v==="units")viewUnits();else if(v==="play")viewPlay();else if(v==="practice")viewPractice();else if(v==="solo")viewSolo();else viewData();
+  document.querySelectorAll(".navbtns").forEach(n=>{if(v!=="play"&&!n.classList.contains("solobar"))n.remove()});
 }
 function sampleNote(){return Object.values(S.factions).some(f=>f.units.some(u=>u.statsPending))?`<div class="note">Points, leaders and detachments are current from the official rules site (Dec 9, 2026). Unit stats, weapons, abilities and stratagems fill in once your codexes are uploaded.</div>`:""}
 
@@ -1314,7 +1314,7 @@ function stepBody(l,g,st){
 function viewPlay(){
   const g=S.game;
   if(!g||!S.lists[g.listId]){const ls=Object.values(S.lists);const l=curList();
-    app.innerHTML=`<main><h1>Play</h1><p class="muted">The app walks you through every step of the game, with the rules that apply at each moment.</p>${ls.length?`<div class="landing"><div class="card"><h2 style="margin:0">Guided game</h2><p class="small muted">You on your phone, your opponent with their own book or app.</p><label for="gl">Your army</label><select id="gl">${ls.map(x=>`<option value="${esc(x.id)}" ${l&&l.id===x.id?"selected":""}>${esc(x.name)} (${listPts(x)} pts)</option>`).join("")}</select><div class="row"><button class="p" id="sg">Start a guided game</button></div></div>${sessBox()}<div class="card"><h2 style="margin:0">Practice against the AI</h2><p class="small muted">A full game against an army the AI runs, with every roll made for you.</p><div class="row"><a href="#practice"><button>${S.prac&&S.prac.phase!=="over"?"Carry on practising":"Start practising"}</button></a></div></div></div>`:`<p class="muted">Make an army first.</p><a href="#armies">Go to Armies</a>`}${historyBox()}${playersBox()}</main>`;
+    app.innerHTML=`<main><h1>Play</h1><p class="muted">The app walks you through every step of the game, with the rules that apply at each moment.</p>${ls.length?`<div class="landing"><div class="card"><h2 style="margin:0">Guided game</h2><p class="small muted">You on your phone, your opponent with their own book or app.</p><label for="gl">Your army</label><select id="gl">${ls.map(x=>`<option value="${esc(x.id)}" ${l&&l.id===x.id?"selected":""}>${esc(x.name)} (${listPts(x)} pts)</option>`).join("")}</select><div class="row"><button class="p" id="sg">Start a guided game</button></div></div>${sessBox()}<div class="card"><h2 style="margin:0">Practice against the AI</h2><p class="small muted">A full game against an army the AI runs, with every roll made for you.</p><div class="row"><a href="#practice"><button>${S.prac&&S.prac.phase!=="over"?"Carry on practising":"Start practising"}</button></a></div></div><div class="card"><h2 style="margin:0">Solo game on your table</h2><p class="small muted">Play with your real models against an army the app runs. It tells you what each AI unit does and rolls its dice.</p><div class="row"><a href="#solo"><button class="p">${S.solo?"Carry on your solo game":"Start a solo game"}</button></a></div></div></div>`:`<p class="muted">Make an army first.</p><a href="#armies">Go to Armies</a>`}${historyBox()}${playersBox()}</main>`;
     const b=$("sg");if(b)b.onclick=()=>{S.cur=$("gl").value;startOrResume($("gl").value)};
     const nmv=()=>{const v=($("sn")?.value||"").trim();S.ui.sname=v;return v};
     const hb=$("shost");if(hb)hb.onclick=async()=>{const n=nmv();if(!n){flash("Type your name first.");return}hb.disabled=true;await sessCreate($("sl").value,n);hb.disabled=false};
@@ -1615,9 +1615,9 @@ PR.mortal=(P,x,n,by)=>{for(let i=0;i<n&&x.models.length;i++){const m=x.models.fi
 PR.attack=(P,att,tgt,w,shots,o={})=>{if(!PR.alive(tgt))return;PR.tgt=tgt;const melee=!!w.WS;const sk=w.WS||w.BS;
   let A=0;for(let i=0;i<shots;i++)A+=PR.roll(w.A);
   if(!melee&&PR.has(w,"blast"))A+=Math.floor(tgt.models.length/5)*shots;
-  if(!melee&&PR.has(w,"rapid fire")&&PR.dist(att,tgt)<=PR.range(w)/2)A+=(+PR.num(w,"rapid fire")||1)*shots;
+  if(!melee&&PR.has(w,"rapid fire")&&(o.half!=null?o.half:PR.dist(att,tgt)<=PR.range(w)/2))A+=(+PR.num(w,"rapid fire")||1)*shots;
   const tor=PR.has(w,"torrent");let bs=sk==="N/A"?7:parseInt(sk);
-  const cover=!melee&&!PR.has(w,"ignores cover")&&(/Stealth/.test(PR.core(tgt))||(PR.kw(tgt,"Infantry")&&PR.OBJ.some(ob=>Math.abs(ob.x-tgt.pos)<=2)));
+  const cover=!melee&&!PR.has(w,"ignores cover")&&(/Stealth/.test(PR.core(tgt))||(o.cover!=null?o.cover:(PR.kw(tgt,"Infantry")&&PR.OBJ.some(ob=>Math.abs(ob.x-tgt.pos)<=2))));
   if(cover&&!tor)bs=Math.min(6,bs+1);
   let hm=o.heavy?1:0;hm=Math.max(-1,Math.min(1,hm));
   let hits=0,auto=0,crit=0;
@@ -1626,7 +1626,9 @@ PR.attack=(P,att,tgt,w,shots,o={})=>{if(!PR.alive(tgt))return;PR.tgt=tgt;const m
   const S0=+w.S+(o.sb||0),T0=+PR.prof(tgt,tgt.models[0]).T;const need=S0>=2*T0?2:S0>T0?3:S0===T0?4:S0*2<=T0?6:5;
   const anti=PR.tags(w).find(t=>t.startsWith("anti-"));let critOn=6;if(anti){const mm=anti.match(/anti-(.*?) (\d)\+/);if(mm&&PR.kw(tgt,mm[1]))critOn=+mm[2]}
   let wounds=auto,dev=0;for(let i=0;i<hits;i++){let r=PR.d6();if(r<need&&PR.has(w,"twin-linked"))r=PR.d6();if(r!==1&&r>=critOn&&PR.has(w,"devastating wounds")){dev++;continue}if(r!==1&&(r>=critOn||r>=need))wounds++}
-  const ap=Math.abs(+w.AP||0);let killed=0;const melta=PR.has(w,"melta")&&PR.dist(att,tgt)<=PR.range(w)/2?+PR.num(w,"melta")||0:0;
+  const ap=Math.abs(+w.AP||0);let killed=0;const melta=PR.has(w,"melta")&&(o.half!=null?o.half:PR.dist(att,tgt)<=PR.range(w)/2)?+PR.num(w,"melta")||0:0;
+  if(o.noSave){PR.log(P,`${att.name} → ${tgt.name}, ${w.name}: ${A} attack${A===1?"":"s"}, ${hits+auto} hit${hits+auto===1?"":"s"}${crit?` (${crit} critical)`:""}${cover?", target in cover":""}. Roll ${wounds} save${wounds===1?"":"s"} at AP ${ap?"-"+ap:"0"}, Damage ${w.D}${melta?` +${melta} melta`:""}${dev?`, and take ${dev} Devastating Wound${dev===1?"":"s"} (${w.D} mortal wounds each, no save)`:""}.`,att.side);
+    if(PR.has(w,"hazardous")&&PR.d6()<=2){PR.log(P,`${att.name} fails a hazard roll.`);PR.mortal(P,att,PR.kw(att,"Monster")||PR.kw(att,"Vehicle")?3:1,PR.opp(att.side))}return}
   for(let i=0;i<wounds&&tgt.models.length;i++){const r=PR.d6();const m=tgt.models.find(z=>z.w<z.maxw)||tgt.models[tgt.models.length-1];const p=PR.prof(tgt,m);const sv=parseInt(p.Sv)||7,inv=p.inv?parseInt(p.inv):99;
     if(r!==1&&(r>=inv||r-ap>=sv))continue;const dm=PR.fnp(tgt,PR.roll(w.D)+melta);m.w-=dm;if(m.w<=0){tgt.models.splice(tgt.models.indexOf(m),1);killed++}}
   for(let i=0;i<dev&&tgt.models.length;i++){const m=tgt.models.find(z=>z.w<z.maxw)||tgt.models[tgt.models.length-1];m.w-=PR.fnp(tgt,PR.roll(w.D));if(m.w<=0){tgt.models.splice(tgt.models.indexOf(m),1);killed++}}
@@ -1765,6 +1767,155 @@ function viewPractice(){
   $("pai").onclick=()=>{const L=P.aiList;const P2=$("popin");P2.innerHTML=`<h2>The AI's army</h2><p class="muted small">${esc(P.aiName)}, ${listPts(L)||L.pts} pts</p>${P.units.filter(x=>x.side==="ai").map(x=>`<div class="row"><button class="ghost sm" data-popen="${esc(x.fac)}|${esc(x.unitId)}">${esc(x.name)}</button><span class="sp small muted">${PR.alive(x)?`${x.models.length}/${x.start} left`:"destroyed"}</span></div>`).join("")}<div class="row"><button id="pclose">Close</button></div>`;
     P2.querySelectorAll("[data-popen]").forEach(b=>b.onclick=()=>{$("pop").close();const [f,u]=b.dataset.popen.split("|");openUnit(f,u)});$("pclose").onclick=()=>$("pop").close();$("pop").showModal()};
   $("pquit").onclick=()=>{if(P.phase==="over"){S.prac=null;savePrac();render();return}confirmBox("Quit this practice game?","It can't be resumed.","Quit",()=>{S.prac=null;savePrac();render()})};
+}
+
+/* ---------- solo game on a real table: the app runs the opponent ---------- */
+const soloPath=()=>S.base?S.base+"solo":"game/solo";
+const saveSolo=()=>saveDoc(soloPath(),S.solo);
+PR.avg=x=>{x=String(x||"").trim();const m=x.match(/^(\d*)D(\d)(?:\+(\d+))?$/i);if(m)return (+(m[1]||1))*(m[2]==="3"?2:3.5)+(+(m[3]||0));return parseFloat(x)||1};
+PR.exp=(att,tgt,kind)=>{if(!PR.alive(tgt)||!tgt.models.length)return 0;PR.tgt=tgt;const p=PR.prof(tgt,tgt.models[0]);const T=+p.T||4,sv=parseInt(p.Sv)||7,inv=p.inv?parseInt(p.inv):99,W=+p.W||1;
+  let ws=PR.weapons(att,kind,!!att.eng);if(kind==="r")ws=ws.filter(([w])=>att.eng?(PR.has(w,"pistol")||PR.has(w,"close")||PR.kw(att,"Monster")||PR.kw(att,"Vehicle")):(!att.adv||PR.has(w,"assault")));
+  let tot=0;for(const [w,c] of ws){const sk=parseInt(w.WS||w.BS)||7;const ph=PR.has(w,"torrent")?1:Math.max(0,(7-sk)/6);const S0=+w.S||4;const need=S0>=2*T?2:S0>T?3:S0===T?4:S0*2<=T?6:5;const pw=(7-need)/6;
+    const ap=Math.abs(+w.AP||0);const eff=Math.min(sv+ap,inv);const pf=Math.min(1,Math.max(1/6,(eff-1)/6));tot+=c*PR.avg(w.A)*ph*pw*pf*Math.min(PR.avg(w.D),W)}
+  return tot};
+/* the AI rolls saves for wounds you caused with your own dice */
+PR.saves=(P,tgt,n,ap,D,mortal)=>{let failed=0,killed=0,lost=0;const take=dm=>{const m=tgt.models.find(z=>z.w<z.maxw)||tgt.models[tgt.models.length-1];if(!m)return;const k=PR.fnp(tgt,dm);lost+=k;m.w-=k;if(m.w<=0){tgt.models.splice(tgt.models.indexOf(m),1);killed++}};
+  for(let i=0;i<n&&tgt.models.length;i++){const r=PR.d6();const m=tgt.models.find(z=>z.w<z.maxw)||tgt.models[tgt.models.length-1];const p=PR.prof(tgt,m);const sv=parseInt(p.Sv)||7,inv=p.inv?parseInt(p.inv):99;
+    if(r!==1&&(r>=inv||r-Math.abs(ap)>=sv))continue;failed++;take(PR.roll(D))}
+  for(let i=0;i<mortal&&tgt.models.length;i++)take(1);
+  PR.log(P,`The AI rolls ${n} save${n===1?"":"s"} for ${tgt.name} (AP ${ap?"-"+Math.abs(ap):"0"}, D ${D})${mortal?` and takes ${mortal} mortal wound${mortal===1?"":"s"}`:""}: ${failed} failed, ${lost} wound${lost===1?"":"s"} lost, ${killed?`${killed} model${killed===1?"":"s"} destroyed`:"no models destroyed"}.`,"me");
+  PR.dead(P,tgt,"me")};
+const SOLO_PH=["command","movement","shooting","charge","fight","end"];
+function soloSteps(P){const s=[{k:"deploy",t:"Set up the battle"},{k:"first",t:"Who goes first"}];const order=[P.first,PR.opp(P.first)];
+  for(let r=1;r<=5;r++)for(const who of order)for(const ph of SOLO_PH)s.push({k:ph,who,r,t:`${who==="me"?"Your":"The AI's"} ${PH[ph]} phase`});
+  s.push({k:"over",t:"Battle over"});return s}
+function soloNew(l,aiFac,aiListId,ownSaves,primary){const P=PR.newGame(l,aiFac,aiListId);P.table=true;P.ownSaves=!!ownSaves;P.step=0;P.orders={};P.vpT={me:0,ai:0};P.hand=[];P.discard=[];P.primary=primary||"";P.res={};
+  P.log=[];PR.log(P,`Solo game: ${l.name} against a ${listPts(P.aiList)||P.aiList.pts} pt ${P.aiName} army that the app runs.`,"h");
+  for(const x of P.units){x.pos=0;x.eng=false}return P}
+function soloAi(P){return P.units.filter(x=>x.side==="ai")}
+function soloMine(P){return P.units.filter(x=>x.side==="me")}
+function soloStatus(x){if(!PR.alive(x))return "destroyed";const st=x.start===1?`${x.models[0].w}/${x.models[0].maxw} W`:`${x.models.length}/${x.start} models${x.models.some(m=>m.w<m.maxw)?` (one on ${x.models.find(m=>m.w<m.maxw).w}W)`:""}`;
+  return st+(x.res?" · in reserves":"")+(x.bs?" · battle-shocked":"")+(x.eng?" · in combat":"")+(x.adv?" · advanced":"")+(x.fb?" · fell back":"")+(x.chg?" · charged":"")}
+function soloDraw(P){const deck=(S.cards?.secondaries||[]).filter(c=>!c.fixed).map(c=>c.name).filter(n=>!P.hand.includes(n)&&!P.discard.includes(n));
+  while(P.hand.length<2&&deck.length){const i=Math.floor(PR.rnd()*deck.length);const n=deck.splice(i,1)[0];P.hand.push(n);PR.log(P,`The AI draws the secondary mission ${n}.`,"ai")}}
+function soloVpOf(n){const c=findCard("secondaries",n);const r=(c?.rows||[]).find(r=>r[0]==="vp");const m=r&&String(r[1]).match(/\d+/);return m?+m[0]:2}
+/* what each AI unit does this movement phase */
+function soloOrder(P,x){const u=PR.U(x);const M=parseInt(PR.prof(x,x.models[0]).M)||0;const ds=/Deep Strike/.test(PR.core(x));
+  if(x.res){if(P.r<2)return {t:"Stays in reserves until round 2."};
+    return {t:`Arrives now. ${ds?"Set it up anywhere on the table":"Set it up wholly within 6\" of a battlefield edge"} more than 9" from all your units, ${x.melee?"as close as it can get to your nearest unit, ready to charge.":"where it can see the most of your units, on or next to an objective if it can."}`,arrive:1}}
+  if((u.keywords||[]).some(k=>/^aircraft$/i.test(k)))return {t:"Aircraft: move it straight across the table at full speed toward your units, then shoot."};
+  if(!M)return {t:"Doesn't move."};
+  if(x.eng){if(x.melee||!PR.half(x))return {t:"Stays in combat and fights."};return {t:`Falls back up to ${M}" toward the nearest objective it can hold, out of combat. It can't shoot or charge this turn.`,fb:1}}
+  if(PR.isChar(x)&&x.start===1&&!PR.kw(x,"Monster")&&!PR.kw(x,"Vehicle"))return {t:`Moves up to ${M}" with the nearest friendly unit, staying within 3" of it${x.melee?" and on the side nearest your army, so it can join that unit's charge":" and behind it, out of sight where it can"}.`};
+  if(x.melee){const a=PR.d6();return {t:`Moves up to ${M}" straight toward your closest unit. If that leaves it within 12" of one of your units, it stops there to charge. If not, it Advances instead: ${M+a}" in total (rolled ${a}), and won't charge this turn.`,advRoll:a}}
+  const rng=Math.max(0,...PR.weapons(x,"r").map(([w])=>PR.range(w)));
+  return {t:`Moves up to ${M}" toward the nearest objective the AI doesn't hold, ending in cover where it can${rng?` and with your units within ${rng}" of its guns`:""}. If it's already on an objective with targets in range, it stays still.`}}
+function soloEnter(P,st){const key=st.k+"|"+st.who+"|"+st.r;P.done=P.done||{};if(P.done[key])return;P.done[key]=1;P.r=st.r||P.r;P.turn=st.who||P.turn;
+  if(st.k==="command"){P.cp.me++;P.cp.ai++;PR.log(P,`Battle round ${st.r}, ${st.who==="me"?"your":"the AI's"} turn. Both players gain 1 CP (you ${P.cp.me}, the AI ${P.cp.ai}).`,"h");
+    for(const x of P.units.filter(z=>z.side===st.who))x.adv=x.fb=x.chg=x.shot=x.fought=false;
+    if(st.who==="ai"){for(const x of soloAi(P).filter(PR.alive)){if(x.res||!(PR.half(x)||x.bs))continue;const syn=x.fac==="tyranids"&&soloAi(P).some(y=>PR.alive(y)&&!y.res&&/Synapse/.test(PR.core(y)));const t=PR.d6()+PR.d6()+(syn?PR.d6():0);const ld=Math.min(...x.models.map(m=>parseInt(PR.prof(x,m).Ld)||7));x.bs=t<ld;PR.log(P,`Battle-shock test for ${x.name}: rolled ${t}${syn?" on 3D6 (Synapse)":""} against Ld ${ld}+, ${x.bs?"battle-shocked: OC 0 until its next Command phase":"passed"}.`,"ai")}
+      if(st.r>=2)soloDraw(P)}}
+  if(st.k==="movement"&&st.who==="ai"){P.orders={};for(const x of soloAi(P).filter(PR.alive))P.orders[x.id]=soloOrder(P,x)}
+  if(st.k==="over"){P.phase="over";const a=P.vpT.me,b=P.vpT.ai;PR.log(P,`Battle over: you ${a} VP, the AI ${b} VP. ${a>b?"You win.":a<b?"The AI wins.":"It's a draw."}`,"h")}}
+function soloTargets(P,x,kind){return soloMine(P).filter(t=>PR.alive(t)&&!t.res).map(t=>({t,e:PR.exp(x,t,kind)})).sort((a,b)=>b.e-a.e)}
+function soloShootWeps(x){return PR.weapons(x,"r",!!x.eng).filter(([w])=>x.eng?(PR.has(w,"pistol")||PR.has(w,"close")||PR.kw(x,"Monster")||PR.kw(x,"Vehicle")):(!x.adv||PR.has(w,"assault")))}
+function soloFire(P,x,t,ws,half,cover){const n0=P.log.length;for(const [w,c] of ws)if(PR.alive(t))PR.attack(P,x,t,w,c,{half,cover,noSave:P.ownSaves});x.shot=true;return P.log.slice(n0)}
+function soloFight(P,x,t){const n0=P.log.length;PR.tgt=t;const ws=PR.weapons(x,"m");const extra=ws.filter(([w])=>PR.has(w,"extra attacks"));const main=ws.filter(([w])=>!PR.has(w,"extra attacks")).sort((a,b)=>(+b[0].S*PR.avg(b[0].A)*PR.avg(b[0].D))-(+a[0].S*PR.avg(a[0].A)*PR.avg(a[0].D)))[0];
+  for(const [w,c] of [...(main?[main]:[]),...extra])if(PR.alive(t))PR.attack(P,x,t,w,c,{half:false,cover:false,noSave:P.ownSaves});x.fought=true;return P.log.slice(n0)}
+function viewSolo(){
+  if(S.solo===undefined){app.innerHTML=`<main><p class="muted">Loading…</p></main>`;(async()=>{try{if(S.mode==="db"&&S.db){const d=await S.db.doc(soloPath()).get();S.solo=d.exists?JSON.parse(JSON.stringify(d.data())):null}else S.solo=S.solo||null}catch(e){S.solo=null}render()})();return}
+  const P=S.solo;
+  if(!P){const ls=Object.values(S.lists);const prim=(S.cards?.primaries||[]).map(c=>c.name);
+    app.innerHTML=`<main><h1>Solo game</h1><p class="muted">Play a real game on your table against an army the app runs. On the AI's turn the app tells you what each of its units does and rolls its dice. You move its models and tell it what happened. On your turn you play as normal, and the app rolls the AI's saves.</p>
+    ${ls.length?`<div class="card"><label for="ol">Your army</label><select id="ol">${ls.map(l=>`<option value="${esc(l.id)}" ${S.cur===l.id?"selected":""}>${esc(l.name)} (${esc(fac(l.factionId)?.name||"")}, ${listPts(l)} pts)</option>`).join("")}</select>
+    <label for="of">The AI plays</label><select id="of">${S.order.map(id=>`<option value="${esc(id)}">${esc(fac(id).name)}: a random army of the same points</option>`).join("")}${ls.map(l=>`<option value="list:${esc(l.id)}">Your list: ${esc(l.name)}</option>`).join("")}</select>
+    ${prim.length?`<label for="op">Primary mission</label><select id="op"><option value="">Pick one later or play without</option>${prim.map(n=>`<option>${esc(n)}</option>`).join("")}</select>`:""}
+    <label class="row small" style="gap:8px;margin-top:8px"><input type="checkbox" id="os" style="width:auto"> I want to roll my own saves when the AI attacks me</label>
+    <div class="row"><button class="p" id="ogo">Start the solo game</button></div></div>`:'<p>Make an army first. <a href="#armies">Go to Armies</a></p>'}</main>`;
+    const b=$("ogo");if(b)b.onclick=()=>{const l=S.lists[$("ol").value];const v=$("of").value;const p=soloNew(l,v.startsWith("list:")?null:v,v.startsWith("list:")?v.slice(5):null,$("os").checked,$("op")?.value);S.solo=p;soloEnter(p,soloSteps(p)[0]);saveSolo();render()};return}
+  const steps=soloSteps(P);P.step=Math.min(P.step||0,steps.length-1);const st=steps[P.step];soloEnter(P,st);
+  const ai=soloAi(P),me=soloMine(P);const aiLive=ai.filter(PR.alive),meLive=me.filter(PR.alive);
+  const uname=x=>`<button class="ghost sm" data-oopen="${esc(x.fac)}|${esc(x.unitId)}" style="font-weight:600;text-align:left;padding-left:0;border:0">${esc(x.name)}</button>`;
+  const urow=(x,body)=>`<div class="urow" data-uid="${esc(x.id)}"><div class="row">${uname(x)}<span class="sp small muted">${esc(soloStatus(x))}</span></div>${body||""}</div>`;
+  const tog=(x,k,lab)=>`<label class="small" style="display:inline-flex;gap:4px;align-items:center;margin-right:10px"><input type="checkbox" style="width:auto" data-otog="${esc(x.id)}|${k}" ${x[k]?"checked":""}>${lab}</label>`;
+  const fix=x=>`<span class="row small" style="gap:4px">${x.start>1?`<button class="ghost sm" data-ofix="${esc(x.id)}|m-1" aria-label="Remove a model">−1 model</button><button class="ghost sm" data-ofix="${esc(x.id)}|m+1" aria-label="Add a model back">+1 model</button>`:""}${(x.models[0]?.maxw||1)>1||x.start===1?`<button class="ghost sm" data-ofix="${esc(x.id)}|w-1" aria-label="Remove a wound">−1 wound</button><button class="ghost sm" data-ofix="${esc(x.id)}|w+1" aria-label="Heal a wound">+1 wound</button>`:""}</span>`;
+  const res=k=>P.res[k]?`<div class="plog small" style="margin-top:6px">${P.res[k].map(l=>`<div>${esc(l)}</div>`).join("")}</div>`:"";
+  let body="";const aiTurn=st.who==="ai";
+  const prim=P.primary&&findCard("primaries",P.primary);
+  const tsel=(x,kind,id,none)=>{const ts=soloTargets(P,x,kind);return `<select class="sm" id="${id}" style="max-width:260px"><option value="">${none||(kind==="m"?"Not fighting":"Nothing in range or in view")}</option>${ts.map((o,i)=>`<option value="${esc(o.t.id)}" ${i===0?"selected":""}>${esc(o.t.name)}${i===0?" (the AI's pick)":""}</option>`).join("")}</select>`};
+  switch(st.k){
+  case "deploy":{const inres=ai.filter(x=>x.res),inf=ai.filter(x=>!x.res&&/Infiltrators/.test(PR.core(x)));
+    body=`<p>Set up the table, terrain and objectives for your mission as normal. You're the attacker unless you'd rather roll for it.</p><h3>The AI's army</h3><p class="small muted">${esc(P.aiName)}, ${listPts(P.aiList)||P.aiList.pts} pts. Tap a name to see its datasheet.</p>${ai.map(x=>urow(x)).join("")}
+    <h3>Deploying the AI</h3><ul><li>Take turns setting up units as the mission says.</li><li>Put the AI's melee units at the front of its deployment zone, facing your army.</li><li>Put its shooting units behind cover, near its objectives, with clear views across the table.</li><li>Characters go with the unit nearest them.</li>
+    ${inres.length?`<li>These start in reserves and arrive in round 2: <b>${inres.map(x=>esc(x.name)).join(", ")}</b>.</li>`:""}${inf.length?`<li>Infiltrators: <b>${inf.map(x=>esc(x.name)).join(", ")}</b> can set up anywhere more than 9" from your deployment zone and units, as far forward as they can.</li>`:""}</ul>
+    ${prim?`<h3>Primary mission</h3>${cardHtml(prim,"",true)}`:""}`;break}
+  case "first":body=`<p>Roll off for the first turn. The app rolls the AI's die.</p><div class="row"><button class="p" id="oroll">Roll off</button><button id="ome1">I go first</button><button id="oai1">The AI goes first</button></div>${P.first?`<p>${P.first==="me"?"You go first.":"The AI goes first."}</p>`:""}${res("first")}`;break;
+  case "command":body=aiTurn?`<p>The AI gained 1 CP. It doesn't use stratagems, so its CP only count for missions that need them.</p>${res("bs")}${P.log.filter(l=>/Battle-shock test/.test(l.t)&&l.r===st.r&&l.k==="ai").slice(-8).map(l=>`<div class="small">${esc(l.t)}</div>`).join("")}
+      ${prim?`<h3>Score the AI's primary</h3>${cardHtml(prim,"",true)}<p class="small">Score it for the AI from what its models hold, using the AI VP buttons above.</p>`:`<p class="small">Score the AI's primary mission for the objectives it holds, using the AI VP buttons above.</p>`}
+      ${P.hand.length?`<h3>The AI's secondary missions</h3>${P.hand.map((n,i)=>{const c=findCard("secondaries",n);return `<div class="strat">${c?cardHtml(c,"tactical",true):`<b>${esc(n)}</b>`}<div class="row"><button class="sm p" data-osec="${i}|win">Achieved: +${soloVpOf(n)} VP</button><button class="sm ghost" data-osec="${i}|drop">Discard</button></div></div>`}).join("")}<p class="small muted">Tap Achieved whenever the AI meets a card, then it draws a new one next turn.</p>`:st.r<2?'<p class="small muted">The AI draws secondary missions from round 2.</p>':""}`
+    :`<p>You gain 1 CP. Take your battle-shock tests and score your primary mission as normal.</p>${prim?cardHtml(prim,"",true):""}`;break;
+  case "movement":if(aiTurn){body=`<p>Move each AI unit as it says, measuring from its models. Tick anything that changes.</p>${aiLive.map(x=>{const o=P.orders[x.id]||{t:"Doesn't move."};return urow(x,`<p class="small" style="margin:4px 0">${esc(o.t)}</p><div>${o.advRoll?tog(x,"adv","It advanced"):""}${o.fb?tog(x,"fb","It fell back"):""}${tog(x,"eng","In combat")}${x.res&&o.arrive?`<button class="sm" data-oarr="${esc(x.id)}">It's on the table</button>`:""}</div>`)}).join("")}`}
+    else body=`<p>Move your units as normal. If one of your units ends in combat with an AI unit, tick In combat on that AI unit.</p>${aiLive.filter(x=>!x.res).map(x=>urow(x,`<div>${tog(x,"eng","In combat")}</div>`)).join("")}`;break;
+  case "shooting":if(aiTurn){const sh=aiLive.filter(x=>!x.res&&!x.fb&&soloShootWeps(x).length);
+      body=`<p>For each AI unit, pick the target it can see and reach. The app suggests the one it would hurt most. Untick any weapon that's out of range, then fire.</p>${P.ownSaves?'<p class="small">You roll your own saves, so the app stops at wounds. Mark your losses on your units below.</p>':'<p class="small">The app rolls your saves too and removes your models. Use the − and + buttons on your units to fix anything.</p>'}
+      ${sh.map(x=>urow(x,x.shot?`<div class="small good">Shot</div>${res("s"+x.id)}`:`<div class="row">${tsel(x,"r","ot-"+x.id)}</div><div class="small">${soloShootWeps(x).map(([w,c],i)=>`<label style="display:inline-flex;gap:4px;margin-right:10px"><input type="checkbox" style="width:auto" checked data-ow="${esc(x.id)}" value="${i}">${c>1?c+"× ":""}${esc(w.name)} (${esc(String(w.range||""))})</label>`).join("")}</div><div>${tog(x,"_half","Target within half range")}${tog(x,"_cover","Target in cover")}</div><div class="row"><button class="sm p" data-ofire="${esc(x.id)}">Fire</button></div>`)).join("")||'<p class="muted">No AI units can shoot.</p>'}`}
+    else body=aiPanel();break;
+  case "charge":if(aiTurn){const ch=aiLive.filter(x=>!x.res&&!x.fb&&!x.eng&&(PR.weapons(x,"m").length)&&(x.melee||soloTargets(P,x,"m")[0]?.e>0.5)&&!(x.adv&&!(PR.U(x).abilities||[]).some(a=>/charge[^.]*advanc|advanc[^.]*charge/i.test(a.text||""))));
+      body=`<p>Each of these AI units charges if one of your units is within 12". Pick the target nearest it, then roll.</p>${ch.map(x=>{const c=P.res["c"+x.id];return urow(x,c?`<div class="small">${esc(c[0])}</div>${c[1]==="ask"?`<div class="row"><button class="sm p" data-ochg="${esc(x.id)}|ok">It made it</button><button class="sm" data-ochg="${esc(x.id)}|no">Too far</button></div>`:""}`:`<div class="row">${tsel(x,"m","oc-"+x.id,"Nothing within 12\"")}<button class="sm p" data-ocroll="${esc(x.id)}">Roll the charge</button></div>`)}).join("")||'<p class="muted">No AI units will charge.</p>'}<p class="small">You can fire Overwatch at a charging unit as normal. Roll it yourself and use "Roll the AI's saves" in the next phase.</p>`}
+    else body=`<p>Charge with your units as normal. Tick In combat on any AI unit you reach.</p>${aiLive.filter(x=>!x.res).map(x=>urow(x,`<div>${tog(x,"eng","In combat")}</div>`)).join("")}`;break;
+  case "fight":{const fg=aiLive.filter(x=>!x.res&&(x.eng||x.chg));
+    body=`<p>Units that charged fight first. Then players alternate, starting with ${aiTurn?"the AI":"you"}. When it's an AI unit's go, pick the unit of yours it's fighting and tap Fight. Do your own attacks with your dice, then use "Roll the AI's saves".</p>
+    ${fg.map(x=>urow(x,x.fought?`<div class="small good">Fought</div>${res("f"+x.id)}`:`<div class="row">${tsel(x,"m","of-"+x.id)}<button class="sm p" data-ofight="${esc(x.id)}">Fight</button></div>`)).join("")||'<p class="muted">No AI units are in combat. Tick In combat on an AI unit if it is.</p>'}${aiPanel()}`;break}
+  case "end":body=`<p>End of ${aiTurn?"the AI's":"your"} turn. Score anything your mission scores at the end of the turn, for ${aiTurn?"the AI":"you"}.</p>${prim?cardHtml(prim,"",true):""}${aiTurn&&P.hand.length?`<p class="small">Check the AI's secondary missions: ${P.hand.map((n,i)=>`<button class="sm" data-osec="${i}|win">${esc(n)}: +${soloVpOf(n)} VP</button>`).join(" ")}</p>`:""}`;break;
+  case "over":body=`<h2>${P.vpT.me>P.vpT.ai?"You win":P.vpT.me<P.vpT.ai?"The AI wins":"It's a draw"}: ${P.vpT.me} to ${P.vpT.ai} VP</h2><div class="row"><button id="onew" class="p">New solo game</button></div>`;break}
+  function aiPanel(){const tg=aiLive.filter(x=>!x.res);if(!tg.length)return "";return `<div class="card" style="margin-top:10px"><h3 style="margin-top:0">Roll the AI's saves</h3><p class="small muted">After you roll to hit and to wound, tell the app how many wounds got through, and it rolls the AI's saves and Feel No Pain.</p>
+    <label for="osu">AI unit</label><select id="osu">${tg.map(x=>`<option value="${esc(x.id)}">${esc(x.name)} (Sv ${esc(PR.prof(x,x.models[0]).Sv)}${PR.prof(x,x.models[0]).inv?`, ${esc(PR.prof(x,x.models[0]).inv)} invulnerable`:""})</option>`).join("")}</select>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><label class="small">Wounds <input id="osn" type="number" min="0" value="1" style="width:70px"></label><label class="small">AP <select id="osap">${[0,1,2,3,4,5].map(a=>`<option value="${a}">${a?"-"+a:"0"}</option>`).join("")}</select></label><label class="small">Damage <input id="osd" value="1" style="width:70px"></label><label class="small">Mortal wounds <input id="osm" type="number" min="0" value="0" style="width:70px"></label></div>
+    <div class="row"><button class="p" id="osave">Roll the AI's saves</button></div>${res("sv")}</div>`}
+  const mineHtml=`<details class="grp" ${aiTurn&&(st.k==="shooting"||st.k==="fight")?"open":""}><summary><b>Your units</b> <span class="muted small">models and wounds left</span></summary>${me.map(x=>urow(x,PR.alive(x)||x.start?`<div>${fix(x)}</div>`:"")).join("")}</details>`;
+  const aiHtml=`<details class="grp"><summary><b>The AI's units</b> <span class="muted small">fix models, wounds and reserves</span></summary>${ai.map(x=>urow(x,`<div>${fix(x)} ${x.res?`<button class="ghost sm" data-oarr="${esc(x.id)}">On the table</button>`:""}${tog(x,"eng","In combat")}</div>`)).join("")}</details>`;
+  const vp=(k,lab)=>`<div class="counter"><span>${lab}</span><button data-ovp="${k}|-1" aria-label="Remove 1 ${lab}">−</button><b>${P.vpT[k]}</b><button data-ovp="${k}|1" aria-label="Add 1 ${lab}">+</button></div>`;
+  const recent=P.log.slice(-30).reverse();
+  app.innerHTML=`<main style="padding-bottom:110px"><div class="row"><h1 style="margin:0">Solo game</h1><span class="sp"></span><button class="ghost sm" id="oquit">End this game</button></div>
+  <div class="counters">${vp("me","Your VP")}${vp("ai","AI VP")}<div class="counter"><span>Your CP</span><button data-ocp="me|-1" aria-label="Spend 1 CP">−</button><b>${P.cp.me}</b><button data-ocp="me|1" aria-label="Add 1 CP">+</button></div><div class="counter"><span>AI CP</span><b>${P.cp.ai}</b></div></div>
+  ${!aiLive.length&&st.k!=="over"?'<div class="note">Every AI unit is destroyed. You can go straight to the end: tap End this game, or keep scoring to round 5.</div>':""}<section class="stepcard"><div class="muted small">${st.r?`Battle round ${st.r}`:"Setup"}</div><h2>${esc(st.t)}</h2>${body}</section>
+  ${st.k!=="deploy"?mineHtml+aiHtml:""}
+  <details class="grp"><summary><b>Game log</b> <span class="muted small">newest first</span></summary><div class="plog small">${recent.map(l=>`<div class="${esc(l.k)}">${esc(l.t)}</div>`).join("")}</div><button class="sm" id="ocopy">Copy the whole log</button></details>
+  </main>`;
+    const bar=document.createElement("div");bar.className="navbtns solobar";bar.innerHTML=`<div class="in"><button id="oback" ${P.step===0?"disabled":""}>Back</button><button class="p" id="onext" ${P.step>=steps.length-1||(st.k==="first"&&!P.firstSet)?"disabled":""}>${st.k==="first"&&!P.firstSet?"Roll off first":`Next: ${esc(steps[P.step+1]?.t||"done")}`}</button></div>`;
+  app.querySelector("main").appendChild(bar);
+  const go=d=>{P.step=Math.max(0,Math.min(steps.length-1,P.step+d));saveSolo();render();window.scrollTo(0,0)};
+  $("onext").onclick=()=>go(1);$("oback").onclick=()=>go(-1);
+  const byId=id=>P.units.find(x=>x.id===id);
+  app.querySelectorAll("[data-oopen]").forEach(b=>b.onclick=()=>{const [f,u]=b.dataset.oopen.split("|");openUnit(f,u)});
+  app.querySelectorAll("[data-otog]").forEach(b=>b.onchange=()=>{const [id,k]=b.dataset.otog.split("|");const x=byId(id);if(x){x[k]=b.checked;saveSolo();if(!k.startsWith("_"))render()}});
+  app.querySelectorAll("[data-ofix]").forEach(b=>b.onclick=()=>{const [id,k]=b.dataset.ofix.split("|");const x=byId(id);if(!x)return;const proto=()=>{const m0=x.models[0]||x._last||{w:1,maxw:1,pi:0,gear:[]};return {...m0,w:m0.maxw,gear:[...(m0.gear||[])]}};
+    if(x.models[0])x._last=JSON.parse(JSON.stringify(x.models[0]));
+    if(k==="m-1"&&x.models.length){x.models.pop();if(!x.models.length){PR.log(P,`${x.name} is destroyed.`,"kill");x.dead=true}}
+    if(k==="m+1"&&x.models.length<x.start){x.models.push(proto());x.dead=false}
+    if(k==="w-1"&&x.models.length){const m=x.models.find(z=>z.w<z.maxw)||x.models[x.models.length-1];m.w--;if(m.w<=0){x.models.splice(x.models.indexOf(m),1);if(!x.models.length){PR.log(P,`${x.name} is destroyed.`,"kill");x.dead=true}}}
+    if(k==="w+1"){const m=x.models.find(z=>z.w<z.maxw);if(m)m.w++;else if(x.models.length<x.start){x.models.push({...proto(),w:1});x.dead=false}}
+    saveSolo();render()});
+  app.querySelectorAll("[data-oarr]").forEach(b=>b.onclick=()=>{const x=byId(b.dataset.oarr);x.res=false;PR.log(P,`${x.name} arrives from reserves.`,"ai");saveSolo();render()});
+  app.querySelectorAll("[data-ovp]").forEach(b=>b.onclick=()=>{const [k,d]=b.dataset.ovp.split("|");P.vpT[k]=Math.max(0,P.vpT[k]+ +d);if(+d>0)PR.log(P,`${k==="me"?"You score":"The AI scores"} 1 VP (${P.vpT[k]} total).`,k);saveSolo();render()});
+  app.querySelectorAll("[data-ocp]").forEach(b=>b.onclick=()=>{const [k,d]=b.dataset.ocp.split("|");P.cp[k]=Math.max(0,P.cp[k]+ +d);saveSolo();render()});
+  app.querySelectorAll("[data-osec]").forEach(b=>b.onclick=()=>{const [i,a]=b.dataset.osec.split("|");const n=P.hand[+i];if(!n)return;P.hand.splice(+i,1);P.discard.push(n);if(a==="win"){const v=soloVpOf(n);P.vpT.ai+=v;PR.log(P,`The AI achieves ${n}: +${v} VP (${P.vpT.ai} total).`,"ai")}else PR.log(P,`The AI discards ${n}.`,"ai");saveSolo();render()});
+  const rb=$("oroll");if(rb)rb.onclick=()=>{let a,b;do{a=PR.d6();b=PR.d6()}while(a===b);P.first=a>b?"me":"ai";P.firstSet=1;P.res.first=[`Roll-off: you ${a}, the AI ${b}. ${a>b?"You go first.":"The AI goes first."}`];PR.log(P,P.res.first[0],"h");saveSolo();render()};
+  const m1=$("ome1");if(m1)m1.onclick=()=>{P.first="me";P.firstSet=1;P.res.first=["You go first."];saveSolo();render()};
+  const a1=$("oai1");if(a1)a1.onclick=()=>{P.first="ai";P.firstSet=1;P.res.first=["The AI goes first."];saveSolo();render()};
+  app.querySelectorAll("[data-ofire]").forEach(b=>b.onclick=()=>{const x=byId(b.dataset.ofire);const tid=$("ot-"+x.id).value;if(!tid){x.shot=true;P.res["s"+x.id]=["Nothing in range or in view, so it doesn't shoot."];saveSolo();render();return}
+    const t=byId(tid);const all=soloShootWeps(x);const on=[...app.querySelectorAll(`[data-ow="${x.id}"]`)].filter(c=>c.checked).map(c=>all[+c.value]).filter(Boolean);
+    if(!on.length){flash("Tick at least one weapon in range.");return}P.res["s"+x.id]=soloFire(P,x,t,on,!!x._half,!!x._cover).map(l=>l.t);saveSolo();render()});
+  app.querySelectorAll("[data-ocroll]").forEach(b=>b.onclick=()=>{const x=byId(b.dataset.ocroll);const tid=$("oc-"+x.id).value;if(!tid){P.res["c"+x.id]=["No target within 12\", so it doesn't charge.","done"];saveSolo();render();return}
+    const t=byId(tid);const a=PR.d6(),c=PR.d6();const line=`${x.name} charges ${t.name}: rolled ${a+c}" (${a}+${c}). If ${t.name} is ${a+c}" or less away (closest models, minus 1" for engagement range in practice: within ${a+c+1}"), move it into base contact.`;
+    x._ct=t.id;P.res["c"+x.id]=[line,"ask"];PR.log(P,`${x.name} declares a charge on ${t.name} and rolls ${a+c}".`,"ai");saveSolo();render()});
+  app.querySelectorAll("[data-ochg]").forEach(b=>b.onclick=()=>{const [id,k]=b.dataset.ochg.split("|");const x=byId(id);const t=byId(x._ct);if(k==="ok"){x.chg=true;x.eng=true;if(t)t.eng=true;P.res["c"+id]=[`${x.name} made its charge into ${t?.name||"your unit"} and fights first.`,"done"];PR.log(P,`${x.name} makes its charge.`,"ai")}else{P.res["c"+id]=[`${x.name} didn't make it and stays where it is.`,"done"];PR.log(P,`${x.name} fails its charge.`,"ai")}saveSolo();render()});
+  app.querySelectorAll("[data-ofight]").forEach(b=>b.onclick=()=>{const x=byId(b.dataset.ofight);const tid=$("of-"+x.id).value;if(!tid){x.fought=true;P.res["f"+x.id]=["It isn't fighting this phase."];saveSolo();render();return}P.res["f"+x.id]=soloFight(P,x,byId(tid)).map(l=>l.t);saveSolo();render()});
+  const sv=$("osave");if(sv)sv.onclick=()=>{const t=byId($("osu").value);const n=Math.max(0,parseInt($("osn").value)||0),ap=+$("osap").value,D=($("osd").value||"1").trim(),m=Math.max(0,parseInt($("osm").value)||0);if(!t||(!n&&!m)){flash("Type how many wounds got through.");return}
+    const n0=P.log.length;PR.saves(P,t,n,ap,D,m);P.res.sv=P.log.slice(n0).map(l=>l.t);saveSolo();render()};
+  const cp=$("ocopy");if(cp)cp.onclick=()=>copyText(P.log.map(l=>l.t).join("\n"),"Game log copied.");
+  const nw=$("onew");if(nw)nw.onclick=()=>{S.solo=null;saveSolo();render()};
+  $("oquit").onclick=()=>confirmBox("End this solo game?","Its log stays in Past games.","End game",()=>{if(S.history){const id=uid();S.history[id]={id,date:Date.now(),army:`Solo: ${S.lists[P.myListId]?.name||"your army"} v ${P.aiName}`,vp:P.vpT.me,opp:P.vpT.ai,round:P.r,log:P.log.map(l=>l.t).join("\n").slice(0,60000)};saveDoc(S.base+"history/games/"+id,S.history[id])}S.solo=null;saveSolo();render()});
 }
 
 /* ---------- boot ---------- */
