@@ -1690,7 +1690,8 @@ PR.heroic=(P,s)=>{const o=PR.opp(s);if(PR.F(P,o,"easy"))return;if(P.cp[o]<1||P.u
 /* the AI's own choices, used for its turns (and for test games) */
 /* difficulty: 1 Easy, 2 Medium, 3 Hard, 4 Legendary */
 PR.LV=["","Easy","Medium","Hard","Legendary"];
-PR.lv=(P,s)=>(P.lv&&P.lv[s])||2;
+PR.LV_MAX=3; /* Legendary (4) is set aside for now: its features stay in PR.FEAT[4] */
+PR.lv=(P,s)=>Math.min(PR.LV_MAX,(P.lv&&P.lv[s])||2);
 PR.FEAT={1:["easy"],2:[],3:["tgtA","chg"],4:["tgtA","chg","focus","obj2","fight"]};
 PR.F=(P,s,f)=>((P.feat&&P.feat[s])||PR.FEAT[PR.lv(P,s)]||[]).includes(f);
 PR.pts=x=>{const u=PR.U(x);const p=+(u?.sizes?.[0]?.points)||80;return p*Math.max(0.2,x.models.length/(x.start||1))};
@@ -1758,7 +1759,7 @@ function viewPractice(){
   if(!P){const ls=Object.values(S.lists);app.innerHTML=`<main><h1>Practice against the AI</h1><p class="muted">Play a full five-round game against an army the AI runs, with every roll made for you. The table is a simple line across the 44" depth, so it's for practising choices and rules, not distances.</p>
     ${ls.length?`<div class="card"><label for="pl">Your army</label><select id="pl">${ls.map(l=>`<option value="${esc(l.id)}" ${S.cur===l.id?"selected":""}>${esc(l.name)} (${esc(fac(l.factionId)?.name||"")}, ${listPts(l)} pts)</option>`).join("")}</select>
     <label for="pf">The AI plays</label><select id="pf">${S.order.map(id=>`<option value="${esc(id)}">${esc(fac(id).name)}: a random army of the same points</option>`).join("")}${ls.map(l=>`<option value="list:${esc(l.id)}">Your list: ${esc(l.name)}</option>`).join("")}</select>
-    <label for="plv">How hard the AI plays</label><select id="plv"><option value="1">Easy</option><option value="2" selected>Medium</option><option value="3">Hard</option><option value="4">Legendary</option></select>
+    <label for="plv">How hard the AI plays</label><select id="plv"><option value="1">Easy</option><option value="2" selected>Medium</option><option value="3">Hard</option></select>
     <div class="row"><button class="p" id="pgo">Start the practice game</button></div></div>`:'<p>Make an army first. <a href="#armies">Go to Armies</a></p>'}</main>`;
     const b=$("pgo");if(b)b.onclick=()=>{const l=S.lists[$("pl").value];const v=$("pf").value;const g=v.startsWith("list:")?PR.newGame(l,null,v.slice(5)):PR.newGame(l,v);g.lv={me:2,ai:+($("plv")?.value||2)};PR.log(g,`The AI plays at ${PR.LV[g.lv.ai]} level.`);PR.begin(g);S.prac=g;savePrac();render()};return}
   const me=PR.side(P,"me"),ai=PR.side(P,"ai");const myTurn=P.turn==="me"&&P.phase!=="over";
@@ -1869,7 +1870,7 @@ function viewSolo(){
     ${ls.length?`<div class="card"><label for="ol">Your army</label><select id="ol">${ls.map(l=>`<option value="${esc(l.id)}" ${S.cur===l.id?"selected":""}>${esc(l.name)} (${esc(fac(l.factionId)?.name||"")}, ${listPts(l)} pts)</option>`).join("")}</select>
     <label for="of">The AI plays</label><select id="of">${S.order.map(id=>`<option value="${esc(id)}">${esc(fac(id).name)}: a random army of the same points</option>`).join("")}${ls.map(l=>`<option value="list:${esc(l.id)}">Your list: ${esc(l.name)}</option>`).join("")}</select>
     ${prim.length?`<label for="op">Primary mission</label><select id="op"><option value="">Pick one later or play without</option>${prim.map(n=>`<option>${esc(n)}</option>`).join("")}</select>`:""}
-    <label for="olv">How hard the AI plays</label><select id="olv"><option value="1">Easy: random targets, hesitant moves, no stratagems</option><option value="2" selected>Medium: shoots the nearest target, re-rolls failed charges</option><option value="3">Hard: shoots what it can hurt most, charges only with a fair chance, fires Overwatch</option><option value="4">Legendary: Hard, plus focus fire and goes after objectives you hold</option></select>
+    <label for="olv">How hard the AI plays</label><select id="olv"><option value="1">Easy: random targets, hesitant moves, no stratagems</option><option value="2" selected>Medium: shoots the nearest target, re-rolls failed charges</option><option value="3">Hard: shoots what it can hurt most, charges only with a fair chance, fires Overwatch</option></select>
     <label for="olay">Mission layout for the map</label><select id="olay"><option value="">A plain table (no layout)</option>${(S.missions?.pairs||[]).map((p,i)=>Object.keys(p.layouts||{}).map(L=>`<option value="${i}|${L}">${esc(p.a)} v ${esc(p.b)}, layout ${L}</option>`).join("")).join("")}</select>
     <label for="oside">You are the</label><select id="oside"><option value="def">Defender (blue zone)</option><option value="att">Attacker (red zone)</option></select>
     <label class="row small" style="gap:8px;margin-top:8px"><input type="checkbox" id="omap" style="width:auto" checked> Use the battlefield map (drag units to match your table, and the AI plans with it)</label>
